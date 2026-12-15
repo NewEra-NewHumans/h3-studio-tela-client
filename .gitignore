@@ -17,3 +17,6 @@ secrets.bin
 *.pfx
 id_rsa*
 credentials*
+build/icon.png
+build/icon.ico
+build/icon.icns
