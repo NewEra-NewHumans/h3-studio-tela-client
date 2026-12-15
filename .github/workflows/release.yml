@@ -1,0 +1,83 @@
+name: Build desktop releases (Windows + macOS)
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version tag'
+        required: true
+        default: 'v0.3.0'
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npx electron-builder --win nsis portable --x64
+      - uses: actions/upload-artifact@v4
+        with: { name: windows-installer-and-portable, path: release/*.exe }
+  macos:
+    # macOS 仅界面版：生成需要 NVIDIA 显卡，Mac 无法本地推理
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm run build
+      - run: npx electron-builder --mac dmg zip --arm64 --x64
+      - uses: actions/upload-artifact@v4
+        with: { name: macos-dmg-and-zip, path: 'release/*.dmg release/*.zip' }
+  release:
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      EVENT_NAME: ${{ github.event_name }}
+      INPUT_VERSION: ${{ inputs.version }}
+      REF_NAME: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: windows-installer-and-portable, path: dist/windows }
+      - uses: actions/download-artifact@v4
+        with: { name: macos-dmg-and-zip, path: dist/macos }
+      - name: Publish GitHub Release
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then VERSION="$REF_NAME"; else VERSION="$INPUT_VERSION"; fi
+          echo "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "bad version: $VERSION"; exit 1; }
+          mapfile -t FILES < <(find dist -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.zip' \) | sort)
+          echo "Release $VERSION assets:"; printf '  %s\n' "${FILES[@]}"
+          [ "${#FILES[@]}" -ge 4 ] || { echo "too few assets"; exit 1; }
+          cat > release-notes.md <<'EOF'
+          # H3 Studio-Tela客户端 __VERSION__
+
+          本地 AI 视频工作台：视频换人 / 视频生成 / 超清生图 / AI 超分。
+          生成需要 NVIDIA 显卡（RTX 30/40/50 系）与上游 tela 引擎，首次使用在软件内按引导放置引擎并下载模型，之后离线运行。
+
+          | 文件 | 类型 |
+          |---|---|
+          | H3-Studio-Tela-Setup-*.exe | Windows 安装版 |
+          | H3-Studio-Tela-免安装-*.exe | Windows 免安装版 |
+          | *.dmg | macOS 安装版（仅界面，生成需 NVIDIA） |
+          | *.zip | macOS 免安装版（仅界面） |
+
+          未做代码签名，首次打开如遇系统提示，Windows 选「更多信息→仍要运行」，macOS 右键打开。
+          EOF
+          sed -i "s/__VERSION__/$VERSION/g" release-notes.md
+          TITLE="H3 Studio-Tela客户端 $VERSION"
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release edit "$VERSION" --title "$TITLE" --notes-file release-notes.md
+            gh release upload "$VERSION" "${FILES[@]}" --clobber
+          else
+            gh release create "$VERSION" "${FILES[@]}" --title "$TITLE" --notes-file release-notes.md
+          fi
