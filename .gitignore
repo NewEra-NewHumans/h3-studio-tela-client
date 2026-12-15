@@ -10,3 +10,10 @@ engine/
 *.key
 
 *.tsbuildinfo
+.env.*
+!.env.example
+secrets.bin
+*.p12
+*.pfx
+id_rsa*
+credentials*

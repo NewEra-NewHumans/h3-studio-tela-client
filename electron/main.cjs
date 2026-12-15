@@ -36,9 +36,22 @@ const isStr = (v, max = 4000) => typeof v === 'string' && v.length <= max && !v.
 const hasTraversal = (p) => typeof p === 'string' && p.replace(/\\/g, '/').split('/').includes('..');
 function insideDir(file, dir) {
   if (!file || !dir) return false;
-  const rel = path.relative(path.resolve(dir), path.resolve(file));
-  return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+  try {
+    const realDir = fs.realpathSync(dir);
+    const realFile = fs.realpathSync(file);
+    const rel = path.relative(realDir, realFile);
+    return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+  } catch { return false; }
 }
+// Refuse filesystem roots / OS dirs as deletable containers (renderer-supplied dirs).
+function isSafeContainerDir(dir) {
+  if (!isStr(dir, 1000) || !dir) return false;
+  const resolved = path.resolve(dir);
+  if (resolved === path.parse(resolved).root) return false;
+  const lower = resolved.toLowerCase().replace(/\\/g, '/');
+  return !/(^|\/)(windows|system32|program files|program files \(x86\)|usr|etc|bin|sbin|system|library)(\/|$)/.test(lower);
+}
+const hasExt = (p, exts) => exts.includes(path.extname(String(p)).toLowerCase());
 // IPC 白名单：只接受本窗口渲染进程、且通道在表内（handle 注册即白名单，再校验 sender）
 function handle(channel, fn) {
   ipcMain.handle(channel, async (event, ...args) => {
@@ -59,22 +72,23 @@ function createWindow() {
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e, url) => {
-    if (!url.startsWith('file://') && !url.startsWith('http://localhost')) e.preventDefault();
+    const devOk = !!process.env.VITE_DEV_URL && url.startsWith('http://127.0.0.1');
+    if (!url.startsWith('file://') && !devOk) e.preventDefault();
   });
   win.webContents.session.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
   // 本地模式网络守卫：渲染进程默认不联网；仅用户触发的 AI 写词（https）放行，
   // 模型下载/更新检查走主进程并各自做主机白名单校验。
   session.defaultSession.webRequest.onBeforeRequest((details, cb) => {
     const url = details.url;
-    if (url.startsWith('file://') || url.startsWith('devtools://') || url.startsWith('http://localhost')
+    if (url.startsWith('file://') || url.startsWith('devtools://')
+      || (process.env.VITE_DEV_URL && url.startsWith('http://127.0.0.1'))
       || url.startsWith('data:') || url.startsWith('blob:')) return cb({});
-    if (url.startsWith('https://') && aiWriteArmed) return cb({});
-    return cb({ cancel: true });
+    return cb({ cancel: true }); // renderer never networks; AI write runs in main
   });
   const devUrl = process.env.VITE_DEV_URL;
   if (devUrl) win.loadURL(devUrl); else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
 }
-let aiWriteArmed = false;
+
 app.whenReady().then(createWindow);
 app.on('window-all-closed', () => { stopMcp(); if (process.platform !== 'darwin') app.quit(); });
 
@@ -94,10 +108,12 @@ function queryGpus() {
 function engineCandidates(customPath) {
   const exe = process.platform === 'win32' ? 'tela.exe' : 'tela';
   const list = [];
-  if (customPath && isStr(customPath, 1000) && !hasTraversal(customPath)) list.push(customPath);
+  // Only a file actually named tela(.exe) may be executed; no cwd/PATH search
+  // (prevents renderer pointing at arbitrary binaries / search-order hijack).
+  if (customPath && isStr(customPath, 1000) && !hasTraversal(customPath)
+    && path.basename(customPath).toLowerCase() === exe) list.push(customPath);
   list.push(path.join(baseDir(), 'engine', exe));
-  list.push(path.join(process.cwd(), 'engine', exe));
-  list.push(exe);
+  list.push(path.join(path.dirname(process.execPath), 'engine', exe));
   return list;
 }
 function detectEngine(customPath) {
@@ -160,7 +176,7 @@ handle('pick-dir', async () => {
 });
 // 导入/导出文本文件（配方/项目）：大小上限 + 内容交渲染层校验
 handle('read-text-file', async (p) => {
-  if (!isStr(p, 1000) || hasTraversal(p)) return { ok: false, error: '路径不合法' };
+  if (!isStr(p, 1000) || hasTraversal(p) || !hasExt(p, ['.json'])) return { ok: false, error: '只允许读取 .json 文件' };
   try {
     const st = fs.statSync(p);
     if (st.size > 5 * 1024 * 1024) return { ok: false, error: '文件超过 5MB 上限' };
@@ -184,16 +200,44 @@ handle('secret-set', (name, value) => {
   let store = {};
   try { store = JSON.parse(safeStorage.decryptString(fs.readFileSync(secretFile()))); } catch { /* new */ }
   if (value) store[name] = value; else delete store[name];
-  fs.mkdirSync(baseDir(), { recursive: true });
-  fs.writeFileSync(secretFile(), safeStorage.encryptString(JSON.stringify(store)));
+  fs.mkdirSync(baseDir(), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(secretFile(), safeStorage.encryptString(JSON.stringify(store)), { mode: 0o600 });
   return true;
 });
-handle('secret-get', (name) => {
-  if (!isStr(name, 64) || !safeStorage.isEncryptionAvailable()) return '';
+// Key never leaves main process: renderer asks main to call the API.
+function readSecret(name) {
+  if (!safeStorage.isEncryptionAvailable()) return '';
   try { return JSON.parse(safeStorage.decryptString(fs.readFileSync(secretFile())))[name] || ''; }
   catch { return ''; }
-});
-handle('ai-write-arm', (on) => { aiWriteArmed = !!on; return aiWriteArmed; });
+}
+handle('secret-has', (name) => !!readSecret(isStr(name, 64) ? name : ''));
+handle('ai-write', (endpoint, model, system, user) => new Promise((resolve) => {
+  let u; try { u = new URL(String(endpoint || '')); } catch { return resolve({ ok: false, error: '接口地址无效' }); }
+  if (u.protocol !== 'https:' || u.username || u.password)
+    return resolve({ ok: false, error: 'AI 接口必须 https 且不得内嵌凭据' });
+  if (!isStr(model, 100) || !isStr(system, 4000) || !isStr(user, 8000))
+    return resolve({ ok: false, error: '参数不合法' });
+  const key = readSecret('ai-key');
+  if (!key) return resolve({ ok: false, error: '未保存 API key' });
+  const body = JSON.stringify({ model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] });
+  const req = https.request(new URL('/chat/completions', u.origin + u.pathname.replace(/\/$/, '') + '/'),
+    { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, 'Content-Length': Buffer.byteLength(body) } },
+    (res) => {
+      let data = '';
+      res.on('data', c => { data += c; if (data.length > 2e6) req.destroy(); });
+      res.on('end', () => {
+        try {
+          const j = JSON.parse(data);
+          const text = j?.choices?.[0]?.message?.content;
+          if (res.statusCode !== 200 || !text) return resolve({ ok: false, error: redact(j?.error?.message || `HTTP ${res.statusCode}`) });
+          resolve({ ok: true, text: String(text).trim().slice(0, 8000) });
+        } catch { resolve({ ok: false, error: '接口响应解析失败' }); }
+      });
+    });
+  req.on('error', (e) => resolve({ ok: false, error: redact(e.message || e) }));
+  req.setTimeout(60000, () => req.destroy(new Error('超时')));
+  req.end(body);
+}));
 
 // ---------- 模型管家 ----------
 function scanDirFor(dir, fileName) {
@@ -239,6 +283,9 @@ function downloadModel(model, modelDir) {
     if (!model || !isStr(model.fileName, 200) || /[\\/]/.test(model.fileName))
       return resolve({ ok: false, error: '模型条目不合法' });
     if (!model.url) return resolve({ ok: false, error: '该模型未内置直链：请按引擎官方源下载后放入模型目录，或关联 ComfyUI 目录复用' });
+    if (!/^[a-f0-9]{64}$/i.test(String(model.sha256 || '')))
+      return resolve({ ok: false, error: '拒绝无 SHA256 pin 的下载（防供应链篡改）' });
+    const maxBytes = Math.ceil((Number(model.sizeGb) || 1) * 1.3e9) + 1e8;
     fs.mkdirSync(modelDir, { recursive: true });
     const dest = path.join(modelDir, model.fileName);
     const part = dest + '.part';
@@ -263,6 +310,8 @@ function downloadModel(model, modelDir) {
         let received = offset; let lastSent = 0;
         res.on('data', (chunk) => {
           received += chunk.length;
+          if (received > maxBytes) { req.destroy(); file.close(); try { fs.unlinkSync(part); } catch {}
+            return resolve({ ok: false, error: '下载超过预期大小上限，已中止并清理' }); }
           const now = Date.now();
           if (now - lastSent > 300) { lastSent = now; send({ type: 'model-progress', id: model.id, received, total }); }
         });
@@ -299,7 +348,8 @@ handle('model-download-cancel', (id) => {
 handle('model-delete', (p, modelDir) => {
   // 只允许删模型目录（含 ComfyUI 关联目录由渲染层传 modelDir 校验）内的文件
   const dir = isStr(modelDir, 1000) && modelDir ? modelDir : defaultModelDir();
-  if (!isStr(p, 1000) || !insideDir(p, dir)) return false;
+  if (!isStr(p, 1000) || !isSafeContainerDir(dir) || !insideDir(p, dir)
+    || !hasExt(p, ['.safetensors', '.bin', '.pt', '.pth', '.onnx', '.gguf', '.part'])) return false;
   try { fs.unlinkSync(p); return true; } catch { return false; }
 });
 handle('env-repair', async () => ({
@@ -316,8 +366,17 @@ handle('task-run', async (task) => {
   if (!task || !isStr(task.id, 64) || !Array.isArray(task.args) || task.args.length > 200
     || !task.args.every(a => isStr(a, 4000)))
     return { ok: false, error: '任务参数不合法，已拒绝' };
-  if (!isStr(task.outputPath, 1000) || hasTraversal(task.outputPath))
+  if (!isStr(task.outputPath, 1000) || hasTraversal(task.outputPath)
+    || !hasExt(task.outputPath, ['.mp4', '.mov', '.webm', '.png', '.jpg', '.jpeg', '.webp']))
     return { ok: false, error: '输出路径不合法，已拒绝' };
+  const outDir = isStr(task.outputDir, 1000) && task.outputDir ? task.outputDir : defaultOutputDir();
+  fs.mkdirSync(outDir, { recursive: true });
+  if (!isSafeContainerDir(outDir) || !insideDir(path.dirname(task.outputPath) === outDir ? task.outputPath : task.outputPath, outDir)
+    && path.resolve(path.dirname(task.outputPath)) !== path.resolve(outDir))
+    return { ok: false, error: '输出必须位于输出目录内，已拒绝' };
+  const ALLOWED_FLAGS = new Set(['--mode','--model-dir','--model','--precision','--device','--prompt','--negative-prompt','--ref-video','--ref-image','--ref-audio','--first-frame','--last-frame','--input','--mask','--inpaint-strength','--dub-audio','--continue-frames','--color-transfer','--detect-cuts','--window-segments','--window-overlap-sec','--storyboard-json','--refmod','--width','--height','--frames','--fps','--steps','--cfg','--seed','--sampler','--scheduler','--sigma-knots','--lora','--lora-strength','--lora-mount','--controlnet','--control-strength','--steering','--guidance','--slg','--attention','--vae-decode','--crf','--pixel-format','--cuda-graph','--upscale-factor','--upscale-model','--selflift','--chain-upscale','--vram-strategy','--vram-budget-gb','--host-ram-budget-gb','--spill-dir','--block-stream','--output']);
+  for (const a of task.args) if (a.startsWith('--') && !ALLOWED_FLAGS.has(a))
+    return { ok: false, error: `不允许的引擎参数：${a}` };
   const engine = await detectEngine(isStr(task.enginePath, 1000) ? task.enginePath : '');
   if (!engine.found) return { ok: false, error: '未检测到上游引擎二进制，生成待接入：请先在「引擎」页下载或指定 tela 引擎路径' };
   fs.mkdirSync(path.dirname(task.outputPath), { recursive: true });
@@ -339,7 +398,7 @@ handle('task-run', async (task) => {
         // 写 .meta.json 供画廊参数复用（脱敏后）
         try {
           fs.writeFileSync(task.outputPath + '.meta.json',
-            JSON.stringify({ taskId: task.id, args: task.args, finishedAt: Date.now() }, null, 2));
+            JSON.stringify({ taskId: task.id, args: task.args.map(a => redact(a)), finishedAt: Date.now() }, null, 2));
         } catch { /* ignore */ }
         resolve({ ok: true, output: task.outputPath });
       } else resolve({ ok: false, error: `引擎退出码 ${code}。日志尾部：${tail.slice(-600)}` });
@@ -369,7 +428,8 @@ handle('gallery-list', (dir) => {
 });
 handle('gallery-delete', (p, dir) => {
   const d = isStr(dir, 1000) && dir ? dir : defaultOutputDir();
-  if (!isStr(p, 1000) || !insideDir(p, d)) return false;
+  if (!isStr(p, 1000) || !isSafeContainerDir(d) || !insideDir(p, d)
+    || !hasExt(p, ['.mp4', '.mov', '.webm', '.png', '.jpg', '.jpeg', '.webp', '.json'])) return false;
   try { fs.unlinkSync(p); try { fs.unlinkSync(p + '.meta.json'); } catch {} return true; } catch { return false; }
 });
 handle('gallery-hash', (p, dir) => {
@@ -401,7 +461,7 @@ handle('open-folder', (p) => {
 
 // ---------- 自更新检查（用户触发，只查不自动装） ----------
 handle('update-check', (repo) => new Promise((resolve) => {
-  const slug = isStr(repo, 100) && /^[\w.-]+\/[\w.-]+$/.test(repo) ? repo : 'NewEra-NewHumans/h3-studio-tela-client';
+  const slug = 'NewEra-NewHumans/h3-studio-tela-client'; // fixed: renderer cannot redirect update check
   const req = https.get(`https://api.github.com/repos/${slug}/releases/latest`,
     { headers: { 'User-Agent': 'H3-Studio-Client', Accept: 'application/vnd.github+json' } }, (res) => {
       let body = '';
@@ -430,7 +490,11 @@ handle('mcp-start', (port) => new Promise((resolve) => {
   const listenPort = Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : 8765;
   mcpServer = http.createServer((req, res) => {
     const reply = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
-    if (req.headers.authorization !== `Bearer ${mcpToken}`) return reply(401, { error: 'unauthorized' });
+    const host = String(req.headers.host || '');
+    if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)) return reply(403, { error: 'bad host' });
+    const given = Buffer.from(String(req.headers.authorization || ''));
+    const expect = Buffer.from(`Bearer ${mcpToken}`);
+    if (given.length !== expect.length || !crypto.timingSafeEqual(given, expect)) return reply(401, { error: 'unauthorized' });
     if (req.method !== 'POST') return reply(405, { error: 'method not allowed' });
     let body = '';
     req.on('data', c => { body += c; if (body.length > 1e6) req.destroy(); });
@@ -448,6 +512,7 @@ handle('mcp-start', (port) => new Promise((resolve) => {
           if (!isStr(args.prompt, 4000) || !args.prompt.trim())
             return reply(200, { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: 'prompt 不能为空' }], isError: true } });
           const ws = ['swap', 'generate', 'image', 'upscale'].includes(args.workspace) ? args.workspace : 'generate';
+          if (mcpInbox.length >= 50) return reply(429, { error: 'inbox full' });
           mcpInbox.push({ workspace: ws, prompt: args.prompt, at: Date.now() });
           send({ type: 'mcp-task', workspace: ws, prompt: args.prompt });
           return reply(200, { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: '已提交到客户端队列（需引擎与模型就绪后在界面确认生成）' }] } });

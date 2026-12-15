@@ -37,3 +37,8 @@
 - 真实引擎生成与 CLI 参数逐项校准（同 v0.1.0 说明）
 - MCP 真实外部 AI 调用、safeStorage 真机加密、Windows 安装包真机安装
 - 模型真实下载（直链待 pin）、AI 写词真实接口（无 key）
+
+## v0.2.1 安全审核修复
+- 生成 package-lock.json，CI 改 npm ci；npm audit 端点被本地 registry 策略拒绝（403 policy_denied），依赖漏洞以 WebSearch 交叉核对（见安全审核报告）。
+- API key 不再下发渲染进程（AI 写词改主进程调用）；引擎只允许名为 tela(.exe) 的二进制；下载强制 SHA256 pin+大小上限；删除/输出目录与扩展名守卫；MCP Host 校验+恒定时间令牌比较+收件箱上限；CSP 收紧 connect-src；dev/preview 只绑 127.0.0.1。
+- 测试 32/32 通过，构建通过。

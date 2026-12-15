@@ -1,0 +1,38 @@
+import { describe, it, expect } from 'vitest';
+import { readFileSync, existsSync } from 'fs';
+import { join } from 'path';
+
+const root = join(__dirname, '..');
+const main = readFileSync(join(root, 'electron/main.cjs'), 'utf8');
+const preload = readFileSync(join(root, 'electron/preload.cjs'), 'utf8');
+const html = readFileSync(join(root, 'index.html'), 'utf8');
+const workflow = readFileSync(join(root, '.github/workflows/release.yml'), 'utf8');
+
+describe('security audit v0.2.1', () => {
+  it('API key never exposed to renderer', () => {
+    expect(preload).not.toContain('secret-get');
+    expect(preload).not.toContain('ai-write-arm');
+    expect(main).toContain("handle('ai-write'");
+  });
+  it('engine execution restricted to tela binary, no cwd/PATH search', () => {
+    expect(main).toContain("path.basename(customPath).toLowerCase() === exe");
+    expect(main).not.toContain("path.join(process.cwd(), 'engine'");
+  });
+  it('downloads require SHA256 pin and size cap', () => {
+    expect(main).toContain('拒绝无 SHA256 pin 的下载');
+    expect(main).toContain('maxBytes');
+  });
+  it('CSP forbids renderer network', () => {
+    expect(html).toContain("connect-src 'self' blob: data:;");
+    expect(html).not.toContain('https:;');
+  });
+  it('lockfile exists and CI uses npm ci', () => {
+    expect(existsSync(join(root, 'package-lock.json'))).toBe(true);
+    expect(workflow).toContain('npm ci');
+    expect(workflow).not.toContain('pull_request_target');
+  });
+  it('MCP host check + timing-safe token + inbox cap', () => {
+    expect(main).toContain('timingSafeEqual');
+    expect(main).toContain('inbox full');
+  });
+});

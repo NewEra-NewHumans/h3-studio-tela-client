@@ -96,8 +96,7 @@ export default function App() {
       if (!modelDir) setModelDir(info.modelDir);
       if (!outputDir) setOutputDir(info.outputDir);
       setEngine(await api().detectEngine(enginePath));
-      const key = await api().secretGet('ai-key');
-      if (key) setAiKey(key);
+      if (await api().secretHas('ai-key')) setAiKey('__saved__');
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -144,7 +143,7 @@ export default function App() {
         setTasks(prev => transition(prev, next.id, 'failed', { error: '参数安全校验未通过' }));
         return;
       }
-      const r = await api().runTask({ id: next.id, args, enginePath, outputPath });
+      const r = await api().runTask({ id: next.id, args, enginePath, outputPath, outputDir });
       const elapsed = Math.round((Date.now() - (startedRef.current[next.id] || Date.now())) / 1000);
       setTasks(prev => transition(prev, next.id, r.ok ? 'done' : 'failed',
         { progress: r.ok ? 100 : 0, output: r.output || '', error: r.error || '', seedUsed: seed, elapsedSec: elapsed }));
@@ -172,22 +171,15 @@ export default function App() {
     if (!aiEnabled || !aiKey) { setNotice(L.aiWriteHint); return; }
     if (!aiEndpoint.startsWith('https://')) { setNotice('AI 接口必须 https'); return; }
     setNotice('AI 写词中…（提示词将发送到你填写的接口）');
-    await api()?.aiWriteArm(true);
     try {
       const sys = 'You write structured prompts for a local AI video model. Output only the prompt. Describe subject, action, camera, lighting and mood in order. Keep dialogue in its original language.';
       const user = kind === 'polish' ? `Polish this prompt, keep meaning: ${p.prompt}`
         : kind === 'vision' ? `Task: ${ws}. Reference media: ${p.refVideo || p.refImages.join(', ') || '(none)'}. Idea: ${p.prompt || '(describe a fitting scene)'}`
         : `Task: ${ws}. Idea: ${p.prompt || '(empty)'}`;
-      const r = await fetch(`${aiEndpoint.replace(/\/$/, '')}/chat/completions`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${aiKey}` },
-        body: JSON.stringify({ model: aiModel, messages: [{ role: 'system', content: sys }, { role: 'user', content: user }] }),
-      });
-      const data = await r.json();
-      const text = data?.choices?.[0]?.message?.content;
-      if (!r.ok || !text) throw new Error(data?.error?.message || `HTTP ${r.status}`);
-      setP({ prompt: text.trim() }); setNotice('AI 写词完成');
+      const r = await api().aiWrite(aiEndpoint, aiModel, sys, user);
+      if (!r.ok) throw new Error(r.error || '接口错误');
+      setP({ prompt: r.text }); setNotice('AI 写词完成');
     } catch (e: any) { setNotice('AI 写词失败：' + redact(e.message || String(e))); }
-    finally { await api()?.aiWriteArm(false); }
   };
 
   const FilePick = ({ label, value, kind, onPick }: any) => (
@@ -687,14 +679,17 @@ export default function App() {
           onChange={e => { setAiEndpoint(e.target.value); ls.set('aiEndpoint', e.target.value); }} /></div>
         <div className="field"><label>模型名</label><input value={aiModel}
           onChange={e => { setAiModel(e.target.value); ls.set('aiModel', e.target.value); }} /></div>
-        <div className="field"><label>API key（系统加密存储）</label><input type="password" value={aiKey}
-          onChange={async e => {
-            setAiKey(e.target.value);
+        <div className="field"><label>API key（系统加密存储）</label><input type="password" value={aiKey === '__saved__' ? '' : aiKey}
+          placeholder={aiKey === '__saved__' ? '已加密保存（输入新 key 可替换）' : '粘贴 API key'}
+          onChange={e => setAiKey(e.target.value)}
+          onBlur={async e => {
+            if (!e.target.value) return;
             const ok = await api()?.secretSet('ai-key', e.target.value);
             if (api() && !ok) setNotice('系统加密不可用，key 未保存（不会明文落盘）');
+            else setAiKey('__saved__');
           }} /></div>
       </div>}
-      <p className="muted">H3 Studio-Tela客户端 v0.2.0 · 原创版面设计 · 本地运行，生成在本机显卡完成。</p>
+      <p className="muted">H3 Studio-Tela客户端 v0.2.1 · 原创版面设计 · 本地运行，生成在本机显卡完成。</p>
     </div>
   );
 
