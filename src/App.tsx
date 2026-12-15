@@ -5,7 +5,7 @@ import { MODEL_CATALOG, MODEL_COMBOS, comboModels, sourcePinned, requiredFor, to
 import { validateParams, hasError, estimateVramGb, align32 } from './lib/validate';
 import { buildEngineArgs, resolveSeed, parseProgress, previewCommand } from './lib/command';
 import { transition, moveTask, nextQueued, runningTask } from './lib/queue';
-import { recommendedPrecision } from './lib/gpu';
+import { recommendedPrecision, matchGpu, gpuSignature } from './lib/gpu';
 import { t, type Lang } from './lib/i18n';
 import { BUILTIN_RECIPES, makeRecipe, serializeRecipe, parseRecipeImport, recipeFromComfyWorkflow,
   newShot, storyboardTotalSec, chainStoryboard, checkPrompt, promptTemplate, mentionSuggestions,
@@ -86,6 +86,8 @@ export default function App() {
   const [aiModelList, setAiModelList] = useState<string[]>([]);
   const [mediaInfo, setMediaInfo] = useState<Record<string, any>>({});
   const [wizardCombo, setWizardCombo] = useState('');
+  const [sysInfo, setSysInfo] = useState<any>(null);
+  const [engineDl, setEngineDl] = useState<{ busy: boolean; received: number; total: number; phase?: string }>({ busy: false, received: 0, total: 0 });
   const logBoxRef = useRef<HTMLDivElement>(null);
   const [mcp, setMcp] = useState<{ url: string; token: string } | null>(null);
   const [updateInfo, setUpdateInfo] = useState<any>(null);
@@ -116,7 +118,9 @@ export default function App() {
     (async () => {
       if (!api()) { setNotice(L.browserPreview); return; }
       const info = await api().systemInfo();
+      setSysInfo(info);
       setGpus(info.gpus);
+      applyGpuDefaults(info.gpus?.[0], false);
       if (!modelDir) setModelDir(info.modelDir);
       if (!outputDir) setOutputDir(info.outputDir);
       setEngine(await api().detectEngine(enginePath));
@@ -166,6 +170,7 @@ export default function App() {
         ? { ...x, log: [...x.log.slice(-300), redact(ev.line)], progress: parseProgress(ev.line) ?? x.progress } : x));
       if (ev.type === 'log') setLogs(prev => appendLog(prev, ev.entry));
       if (ev.type === 'update-progress') setUpdateProgress({ received: ev.received, total: ev.total });
+      if (ev.type === 'engine-progress') setEngineDl(prev => ({ ...prev, busy: true, received: ev.received, total: ev.total, phase: ev.phase }));
       if (ev.type === 'mcp-cancel') {
         api()?.cancelTask(ev.taskId);
         setTasks(prev => prev.map(x => x.id === ev.taskId && (x.status === 'running' || x.status === 'queued')
@@ -811,13 +816,86 @@ export default function App() {
     </div>
   );
 
+  // v0.3.1 显卡自动匹配：架构/引擎包/精度/显存档位/参数默认值
+  const gpuMatch = matchGpu(gpu);
+  const applyGpuDefaults = (g: any, force: boolean) => {
+    if (!g) return;
+    const sig = gpuSignature(g);
+    if (!force && ls.get('gpuAutoApplied', '') === sig) return;
+    const m = matchGpu(g);
+    if (!m.supported) return;
+    setParams(prev => {
+      const next = { ...prev };
+      for (const w of WS_LIST) {
+        next[w] = { ...prev[w], precision: m.precision, vramStrategy: m.vramStrategy,
+          vramBudgetGb: m.vramBudgetGb, deviceIndex: g.index,
+          width: m.defaults.width, height: m.defaults.height,
+          durationSec: m.defaults.durationSec, steps: m.defaults.steps };
+        ls.set('p-' + w, next[w]);
+      }
+      return next;
+    });
+    ls.set('gpuAutoApplied', sig);
+    setNotice(`${L.gpuAutoMatch}：${g.name} ${m.arch} → ${m.engineVariant} · ${m.precision.toUpperCase()} · ${m.vramTier}`);
+  };
+  const gpuMatchPanel = (
+    <div>
+      <h4>{L.gpuAutoMatch}</h4>
+      {gpus.length === 0
+        ? <p className="issue-warn">{gpuMatch.reason}</p>
+        : gpus.map(g => {
+          const m = matchGpu(g);
+          return <div key={g.index}>
+            <p className={m.supported && m.driverOk ? 'ok' : 'issue-warn'}>
+              GPU {g.index} · {g.name} · {m.series !== 'unknown' && m.series !== 'unsupported' ? `RTX ${m.series} 系` : ''} {m.arch} {m.archName}
+              · 显存 {(g.vramTotalMb / 1024).toFixed(0)}GB（{m.vramTier}，预算 {m.vramBudgetGb}GB）
+              · 驱动 {g.driver}（{m.cudaLabel}）
+            </p>
+            <p className="muted">自动匹配：引擎包 {m.engineVariant} · 模型精度 {m.precision.toUpperCase()}
+              · 显存档位 {m.vramStrategy} · 默认 {m.defaults.width}×{m.defaults.height} / {m.defaults.durationSec}s / {m.defaults.steps} 步</p>
+            {m.reason && <p className="issue-error">{L.gpuUnsupported}：{m.reason}</p>}
+          </div>;
+        })}
+      {gpu && gpuMatch.supported && <button onClick={() => applyGpuDefaults(gpu, true)}>{L.applyGpuDefaults}</button>}
+    </div>
+  );
+  const downloadEngine = async () => {
+    if (!api() || engineDl.busy) return;
+    setNotice('正在查询官方引擎 Release…');
+    const info = await api().engineDownloadInfo();
+    if (!info?.ok) { setNotice(info?.error || '查询官方引擎失败'); return; }
+    const ok = window.confirm(
+      `${L.engineDownloadConfirm}\n\n来源：${info.source}\n版本：${info.version} · ${info.assetName}（${info.variant}${info.fallback ? '，目标变体缺失已回退' : ''}）\n大小：约 ${info.sizeMb} MB${info.hasOfficialHash ? ' · 下载后校验官方 SHA256' : ' · 官方未提供哈希，校验大小'}\n驱动：${info.driverOk ? '满足要求' : '低于 R572，请先升级驱动'}`);
+    if (!ok) { setNotice('已取消引擎下载'); return; }
+    setEngineDl({ busy: true, received: 0, total: info.sizeBytes });
+    const r = await api().engineDownload();
+    setEngineDl({ busy: false, received: 0, total: 0 });
+    if (r?.ok) {
+      setEngine(await api().detectEngine(enginePath));
+      setNotice(`${L.engineDownloadDone}：${r.version}（${r.variant}）${r.engineVersion || ''} → ${r.path}`);
+    } else setNotice(r?.error || '引擎下载失败');
+  };
+  const engineDlUi = (
+    <span>
+      <button className="primary" disabled={engineDl.busy} onClick={downloadEngine}>
+        {engineDl.busy ? `${L.engineDownloading} ${engineDl.total ? Math.round(engineDl.received / engineDl.total * 100) : 0}%${engineDl.phase === 'extract' ? ' · 解压中' : ''}` : L.engineDownloadBtn}
+      </button>
+      {engineDl.busy && <button onClick={() => api()?.engineDownloadCancel()}>{L.engineDownloadCancel}</button>}
+      {engineDl.busy && engineDl.total > 0 && <span className="muted"> {(engineDl.received / 1e6).toFixed(0)} / {(engineDl.total / 1e6).toFixed(0)} MB</span>}
+    </span>
+  );
+
   const enginePage = (
     <div className="panel wide"><h3>{L.navEngine}</h3>
       <p>{engine.found ? <span className="ok">引擎就绪：{engine.path}（{engine.version}）</span>
         : <span className="issue-error">未检测到上游 tela 引擎二进制 — 生成功能待接入</span>}</p>
-      <p className="muted">生成能力来自上游开源引擎 sfumato-ai/tela（C++/CUDA），请按其官方发布下载预编译包，
-        把 tela.exe 放到软件 engine 文件夹或指定路径。引擎与模型受各自许可证约束，商用前请核查。</p>
-      <div className="filepick"><span className="path">{enginePath || '自动检测（engine 文件夹 / PATH）'}</span>
+      <p className="muted">生成能力来自上游开源引擎 sfumato-ai/tela（C++/CUDA）。一键下载会按驱动自动选包
+        （R580+ → cu134，R572+ → cu128，约 500MB）并校验官方哈希后解压到软件 engine 文件夹；
+        也可按官方脚本安装（默认 %LOCALAPPDATA%\tela）或指定已有 tela.exe，探测覆盖官方目录/.tela/PATH。
+        引擎与模型受各自许可证约束，商用前请核查。</p>
+      <div className="row">{engineDlUi}</div>
+      {gpuMatchPanel}
+      <div className="filepick"><span className="path">{enginePath || '自动检测（engine 文件夹 / %LOCALAPPDATA%\\tela / .tela / PATH）'}</span>
         <button onClick={() => pick('engine', v => { setEnginePath(v); ls.set('enginePath', v); })}>指定引擎路径</button>
         <button onClick={async () => setEngine(await api()?.detectEngine(enginePath))}>重新检测</button>
         <button onClick={async () => setDoctor(await api()?.doctor(enginePath))}>运行自检 doctor</button>
@@ -943,7 +1021,8 @@ export default function App() {
         {aiModelList.length > 0 && <select value={aiModel} onChange={e => { setAiModel(e.target.value); ls.set('aiModel', e.target.value); }}>
           {aiModelList.map(m => <option key={m} value={m}>{m}</option>)}</select>}
       </div>}
-      <p className="muted">H3 Studio-Tela客户端 v0.3.0 · 原创版面设计 · 本地运行，生成在本机显卡完成。{L.shortcutHint}</p>
+      {gpuMatchPanel}
+      <p className="muted">H3 Studio-Tela客户端 v0.3.1 · 原创版面设计 · 本地运行，生成在本机显卡完成。{L.shortcutHint}</p>
     </div>
   );
 
@@ -1013,16 +1092,26 @@ export default function App() {
     <div className="panel wide"><h3>{L.wizardTitle}（{wizard.done}/{wizard.total}）</h3>
       <div className="progress"><div style={{ width: `${wizard.done / wizard.total * 100}%` }} /></div>
       <h4>1. {L.wizardGpu} {wizardState.gpuOk ? '✓' : ''}</h4>
-      <p className="muted">{gpus.length ? gpus.map(g => `${g.name} ${(g.vramTotalMb / 1024).toFixed(0)}GB · 推荐 ${recommendedPrecision(g).toUpperCase()}`).join('；')
-        : '未检测到 NVIDIA 显卡。生成需要 RTX 30/40/50 系，显存 6GB 起；界面与模型管理仍可使用。'}</p>
+      {gpuMatchPanel}
       <h4>2. {L.wizardEngine} {wizardState.engineOk ? '✓' : ''}</h4>
       <p className="muted">{engine.found ? `引擎就绪：${engine.path}（${engine.version}）` : L.wizardEngineGuide}</p>
       <div className="row">
+        {engineDlUi}
         <button onClick={() => api()?.openEngineDir()}>{L.wizardOpenEngineDir}</button>
         <button onClick={() => pick('engine', v => { setEnginePath(v); ls.set('enginePath', v); })}>指定引擎路径</button>
         <button onClick={async () => setEngine(await api()?.detectEngine(enginePath))}>{L.wizardRedetect}</button>
       </div>
       <h4>3. {L.wizardModels} {wizardState.modelsOk ? '✓' : ''}</h4>
+      <p className="muted">{L.wizardModelGuide}</p>
+      <div className="row">
+        <span className="path">{modelDir || sysInfo?.modelDir || '.tela/models'}</span>
+        <button onClick={() => api()?.openModelDir(modelDir)}>{L.wizardOpenModelDir}</button>
+        {sysInfo?.modelDir && modelDir !== sysInfo.modelDir && <button onClick={() => { setModelDir(sysInfo.modelDir); ls.set('modelDir', sysInfo.modelDir); }}>{L.wizardUseDefaultModelDir}</button>}
+      </div>
+      {(() => { const combo = MODEL_COMBOS.find(c => c.id === comboId)!; const list = comboModels(combo);
+        return <div><p className="muted">最小组合「{combo.name}」共约 {totalSizeGb(list)} GB：</p>
+          {list.map(m => { const st = models.find(x => x.id === m.id);
+            return <p key={m.id} className="muted">{st?.installed ? '✓' : '○'} {m.name} · 约 {m.sizeGb} GB · {m.fileName}</p>; })}</div>; })()}
       <div className="row">
         <select value={comboId} onChange={e => setWizardCombo(e.target.value)}>
           {MODEL_COMBOS.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}

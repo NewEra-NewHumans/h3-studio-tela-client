@@ -3,6 +3,10 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('h3', {
   systemInfo: () => ipcRenderer.invoke('system-info'),
   detectEngine: (customPath) => ipcRenderer.invoke('engine-detect', customPath),
+  engineDownloadInfo: () => ipcRenderer.invoke('engine-download-info'),
+  engineDownload: () => ipcRenderer.invoke('engine-download'),
+  engineDownloadCancel: () => ipcRenderer.invoke('engine-download-cancel'),
+  openModelDir: (dir) => ipcRenderer.invoke('open-model-dir', dir),
   gpuMonitor: () => ipcRenderer.invoke('gpu-monitor'),
   doctor: (enginePath) => ipcRenderer.invoke('doctor', enginePath),
   pickFile: (kind) => ipcRenderer.invoke('pick-file', kind),

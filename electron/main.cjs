@@ -18,11 +18,14 @@ const running = new Map();
 const send = (ev) => { if (win && !win.isDestroyed()) win.webContents.send('h3-event', ev); };
 const isPortable = () => !!process.env.PORTABLE_EXECUTABLE_DIR;
 const baseDir = () => isPortable() ? process.env.PORTABLE_EXECUTABLE_DIR : app.getPath('userData');
-const defaultModelDir = () => path.join(baseDir(), 'models');
+// v0.3.1：模型默认目录与上游一致 %USERPROFILE%\.tela\models（引擎权重不自动下载）；
+ // 旧版应用内 models/ 仍参与扫描，存量模型不丢。
+const defaultModelDir = () => path.join(require('os').homedir(), '.tela', 'models');
+const legacyModelDir = () => path.join(baseDir(), 'models');
 const defaultOutputDir = () => path.join(baseDir(), 'outputs');
 
 // ---------- 安全工具 ----------
-const ALLOWED_HOSTS = ['huggingface.co', 'hf.co', 'modelscope.cn', 'github.com', 'objects.githubusercontent.com', 'api.github.com', 'hf-mirror.com'];
+const ALLOWED_HOSTS = ['huggingface.co', 'hf.co', 'modelscope.cn', 'github.com', 'objects.githubusercontent.com', 'githubusercontent.com', 'api.github.com', 'hf-mirror.com'];
 const hostAllowed = (h) => ALLOWED_HOSTS.some(a => h === a || h.endsWith('.' + a));
 function redact(text) {
   return String(text)
@@ -66,6 +69,16 @@ const v03 = require('./features03.cjs').register({
   defaultOutputDir, defaultModelDir, app, shell,
 });
 
+const engine031 = require('./engine031.cjs');
+const engineService = engine031.createEngineService({
+  baseDir, send, redact, hostAllowed, logLine: v03.logLine,
+});
+const engineDetectOpts = (customPath) => ({
+  customPath: isStr(customPath, 1000) ? customPath : '',
+  baseDir: baseDir(), execDir: path.dirname(process.execPath),
+  homeDir: require('os').homedir(),
+});
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1500, height: 940, minWidth: 1120, minHeight: 700,
@@ -101,58 +114,51 @@ app.on('window-all-closed', () => { v03.stopMcp(); if (process.platform !== 'dar
 // ---------- 显卡 / 引擎 ----------
 function queryGpus() {
   return new Promise((resolve) => {
-    execFile('nvidia-smi', ['--query-gpu=index,name,memory.total,memory.used,driver_version', '--format=csv,noheader,nounits'],
+    execFile('nvidia-smi', ['--query-gpu=index,name,memory.total,memory.used,driver_version,compute_cap', '--format=csv,noheader,nounits'],
       { timeout: 8000, shell: false, windowsHide: true }, (err, stdout) => {
         if (err) return resolve([]);
         resolve(String(stdout).split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(line => {
-          const [index, name, total, used, driver] = line.split(',').map(s => s.trim());
-          return { index: Number(index) || 0, name: name || 'NVIDIA GPU', vramTotalMb: Number(total) || 0, vramUsedMb: Number(used) || 0, driver: driver || '' };
+          const [index, name, total, used, driver, computeCap] = line.split(',').map(s => s.trim());
+          return { index: Number(index) || 0, name: name || 'NVIDIA GPU', vramTotalMb: Number(total) || 0, vramUsedMb: Number(used) || 0, driver: driver || '', computeCap: computeCap || '' };
         }).filter(g => g.vramTotalMb > 0));
       });
   });
 }
-function engineCandidates(customPath) {
-  const exe = process.platform === 'win32' ? 'tela.exe' : 'tela';
-  const list = [];
-  // Only a file actually named tela(.exe) may be executed; no cwd/PATH search
-  // (prevents renderer pointing at arbitrary binaries / search-order hijack).
-  if (customPath && isStr(customPath, 1000) && !hasTraversal(customPath)
-    && path.basename(customPath).toLowerCase() === exe) list.push(customPath);
-  list.push(path.join(baseDir(), 'engine', exe));
-  list.push(path.join(path.dirname(process.execPath), 'engine', exe));
-  return list;
-}
-function detectEngine(customPath) {
-  return new Promise((resolve) => {
-    const candidates = engineCandidates(customPath);
-    const tryNext = (i) => {
-      if (i >= candidates.length) return resolve({ found: false, path: '', version: '' });
-      const p = candidates[i];
-      execFile(p, ['--version'], { timeout: 8000, shell: false, windowsHide: true }, (err, stdout, stderr) => {
-        const out = redact(String(stdout || stderr || '')).trim();
-        if (!err || out) return resolve({ found: true, path: p, version: out.split(/\r?\n/)[0] || '未知版本' });
-        tryNext(i + 1);
-      });
-    };
-    tryNext(0);
-  });
-}
+const detectEngine = (customPath) => engine031.detectEngine(engineDetectOpts(customPath));
 
 handle('system-info', async () => ({
   platform: process.platform, portable: isPortable(), version: app.getVersion(),
-  modelDir: defaultModelDir(), outputDir: defaultOutputDir(),
+  modelDir: defaultModelDir(), legacyModelDir: legacyModelDir(), engineDir: path.join(baseDir(), 'engine'), outputDir: defaultOutputDir(),
   gpus: await queryGpus(),
   memTotalGb: Math.round(require('os').totalmem() / 1e9),
   safeStorage: safeStorage.isEncryptionAvailable(),
 }));
-handle('engine-detect', (customPath) => detectEngine(isStr(customPath, 1000) ? customPath : ''));
+handle('engine-detect', (customPath) => detectEngine(customPath));
+// v0.3.1 一键下载引擎：先查官方包信息（来源/大小）供用户确认，再下载校验解压。
+handle('engine-download-info', async () => {
+  const gpus = await queryGpus();
+  const info = await engineService.downloadInfo(gpus[0]?.driver || '');
+  const { _asset, _sumsUrl, ...pub } = info;
+  return pub;
+});
+handle('engine-download', async () => {
+  const gpus = await queryGpus();
+  return engineService.download(gpus[0]?.driver || '');
+});
+handle('engine-download-cancel', () => engineService.cancel());
+handle('open-model-dir', (dir) => {
+  const d = isStr(dir, 1000) && dir && isSafeContainerDir(dir) ? dir : defaultModelDir();
+  fs.mkdirSync(d, { recursive: true });
+  shell.openPath(d);
+  return { ok: true, path: d };
+});
 handle('gpu-monitor', async () => ({ gpus: await queryGpus(), at: Date.now() }));
 handle('doctor', async (enginePath) => {
   const gpus = await queryGpus();
   const engine = await detectEngine(isStr(enginePath, 1000) ? enginePath : '');
   const checks = [
     { name: 'NVIDIA 显卡', ok: gpus.length > 0, detail: gpus.length ? gpus.map(g => `${g.name} ${(g.vramTotalMb / 1024).toFixed(0)}GB`).join('；') : '未检测到（生成需要 RTX 30/40/50 系）' },
-    { name: '上游引擎', ok: engine.found, detail: engine.found ? `${engine.path}（${engine.version}）` : '未检测到 tela 引擎二进制（待接入）' },
+    { name: '上游引擎', ok: engine.found, detail: engine.found ? `${engine.path}（${engine.version}）` : '未检测到 tela 引擎：请在引擎页一键下载官方包，或按官方脚本安装后重新检测' },
     { name: '密钥加密存储', ok: safeStorage.isEncryptionAvailable(), detail: safeStorage.isEncryptionAvailable() ? 'safeStorage 可用' : '系统加密不可用，key 不会明文保存' },
     { name: '磁盘空间', ok: true, detail: '' },
   ];
@@ -271,7 +277,7 @@ function scanDirFor(dir, fileName) {
 handle('models-scan', (catalog, modelDir, comfyDir, extraDirs) => {
   if (!Array.isArray(catalog) || catalog.length > 200) return [];
   const dir = isStr(modelDir, 1000) && modelDir ? modelDir : defaultModelDir();
-  const extras = Array.isArray(extraDirs) ? extraDirs.filter(d => isStr(d, 1000)).slice(0, 8) : [];
+  const extras = [...(Array.isArray(extraDirs) ? extraDirs.filter(d => isStr(d, 1000)).slice(0, 8) : []), defaultModelDir(), legacyModelDir()];
   return catalog.map(m => {
     const fileName = String(m.fileName || '');
     let localPath = scanDirFor(dir, fileName) || scanDirFor(comfyDir, fileName);

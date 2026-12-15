@@ -64,3 +64,20 @@
 - 真实引擎生成与 CLI 旗标联调（同前）；分片下载对真实 HF/ModelScope 源的实测（直链未 pin，
   逻辑与守卫已测）；LLM 模型列表/连通/写词真实接口（无 key）；自更新真实 Release 下载
   （仓库尚无 Release）；MCP 局域网模式真机；Electron GUI 真机与 Windows 安装包。
+
+## v0.3.1（2026-12-15）引擎探测/一键下载 + 显卡自动匹配
+
+- 新增 `electron/engine031.cjs`：探测候选（用户指定→应用 engine/→`%LOCALAPPDATA%\tela`→`.tela`→
+  常见英文目录→PATH，只认确切文件名 tela(.exe)）；官方 Releases 按驱动选包
+  （R580+ cu134 / R572+ cu128，变体缺失回退并标记）；下载断点续传、大小校验、官方 SHA256
+  （asset digest 或 SHA256SUMS，如有）校验；自研 ZIP 解压（zip slip/符号链接/条目数/总量上限）；
+  旧引擎保留 `engine-old-*` 备份；下载前界面明示来源/版本/大小约 500MB 并二次确认。
+- 显卡自动匹配 `src/lib/gpu.ts`：nvidia-smi 增加 compute_cap；架构映射 sm_86/89/120(+121)、
+  引擎包、精度（50 系 NVFP4、30/40 系 INT4）、显存档位/预算/参数默认值；每张卡首次检测自动应用
+  （签名去重，不反复覆盖用户修改），向导/引擎页/设置显示，不支持显卡明确提示。
+- 模型默认目录改 `%USERPROFILE%\.tela\models`，旧应用内 models/ 与 ComfyUI 继续扫描；
+  向导引擎+模型两步真实引导（最小组合清单+大小+打开/切默认目录）。
+- `npm test` 74/74（新增 v031 15 项：架构映射/驱动选包/显存档位/不支持提示、探测候选、
+  官方包选择回退、SHA256SUMS 解析、zip slip 拒绝与正常解压找 tela.exe）；`npm run build` 通过。
+- 未实测：真实官方引擎包下载/解压/生成（需 Maria Windows + NVIDIA 机器首次联调）、
+  模型官方 HF 直链 pin（未编造，仍待核实后启用一键下载权重）。

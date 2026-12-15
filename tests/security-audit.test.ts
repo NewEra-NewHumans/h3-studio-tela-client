@@ -4,7 +4,8 @@ import { join } from 'path';
 
 const root = join(__dirname, '..');
 const main = readFileSync(join(root, 'electron/main.cjs'), 'utf8')
-  + readFileSync(join(root, 'electron/features03.cjs'), 'utf8'); // v0.3 主进程拆分
+  + readFileSync(join(root, 'electron/features03.cjs'), 'utf8')
+  + readFileSync(join(root, 'electron/engine031.cjs'), 'utf8'); // v0.3/v0.3.1 主进程拆分
 const preload = readFileSync(join(root, 'electron/preload.cjs'), 'utf8');
 const html = readFileSync(join(root, 'index.html'), 'utf8');
 const workflow = readFileSync(join(root, '.github/workflows/release.yml'), 'utf8');
@@ -15,9 +16,11 @@ describe('security audit v0.2.1', () => {
     expect(preload).not.toContain('ai-write-arm');
     expect(main).toContain("handle('ai-write'");
   });
-  it('engine execution restricted to tela binary, no cwd/PATH search', () => {
-    expect(main).toContain("path.basename(customPath).toLowerCase() === exe");
+  it('engine execution restricted to tela binary, no cwd search (PATH last, exact name)', () => {
+    expect(main).toContain("P.basename(custom).toLowerCase() === exe");
     expect(main).not.toContain("path.join(process.cwd(), 'engine'");
+    expect(main).toContain('zip slip'); // v0.3.1 引擎包解压防护
+    expect(main).toContain('拒绝非白名单下载主机');
   });
   it('downloads require SHA256 pin and size cap', () => {
     expect(main).toContain('拒绝无 SHA256 pin 的下载');

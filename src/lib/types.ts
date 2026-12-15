@@ -46,7 +46,7 @@ export const defaultParams = (ws: Workspace): GenParams => ({
   cudaGraph: false, freeExperiment: false, hostRamBudgetGb: 0, spillDir: '',
   blockStream: true,
 });
-export interface GpuInfo { index: number; name: string; vramTotalMb: number; vramUsedMb: number; driver: string; }
+export interface GpuInfo { index: number; name: string; vramTotalMb: number; vramUsedMb: number; driver: string; computeCap?: string; }
 export interface EngineInfo { found: boolean; path: string; version: string; }
 export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'paused';
 export interface Task {
