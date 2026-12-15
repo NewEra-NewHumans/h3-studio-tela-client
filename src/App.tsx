@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { EngineInfo, GenParams, GpuInfo, HistoryEntry, LogEntry, ModelState, Project, PromptEntry, Recipe, Task, Workspace, Mode } from './lib/types';
 import { defaultParams } from './lib/types';
-import { MODEL_CATALOG, MODEL_COMBOS, comboModels, sourcePinned, requiredFor, totalSizeGb, modelsForWorkspace } from './lib/catalog';
+import { MODEL_CATALOG, MODEL_COMBOS, comboModels, comboBytes, isComboRecommended, pinnedCount, sourcePinned, requiredFor, totalSizeGb, totalBytes, modelsForWorkspace } from './lib/catalog';
 import { validateParams, hasError, estimateVramGb, align32 } from './lib/validate';
 import { buildEngineArgs, resolveSeed, parseProgress, previewCommand } from './lib/command';
 import { transition, moveTask, nextQueued, runningTask } from './lib/queue';
@@ -672,6 +672,15 @@ export default function App() {
   const downloadMany = async (list: ModelState[]) => {
     const todo = list.filter(m => !m.installed);
     const plan = downloadQueuePlan(todo, dlSource);
+    // v0.3.2: show total size vs free disk before queueing; block if it won't fit
+    const needGb = Math.round(totalBytes(plan.ready.map(x => x.model)) / 1e8) / 10;
+    if (plan.ready.length) {
+      if (disk.freeGb >= 0 && needGb > disk.freeGb) {
+        setNotice(`空间不足：本次需下载约 ${needGb} GB，磁盘可用 ${disk.freeGb} GB。请先清理空间或只下必需组合（INT4 与 NVFP4 二选一，不要都下）。`);
+        return;
+      }
+      if (!window.confirm(`将下载 ${plan.ready.length} 个模型，约 ${needGb} GB（磁盘可用 ${disk.freeGb >= 0 ? disk.freeGb + ' GB' : '未知'}）。INT4 与 NVFP4 按显卡二选一即可。继续？`)) return;
+    }
     setDlQueue(plan.ready.map(x => x.model.id));
     if (plan.unpinned.length)
       setNotice(`${plan.unpinned.length} 个条目${L.unpinned}（${plan.unpinned.map(m => m.name).join('、')}），已跳过；${plan.ready.length} 个进入${L.downloadQueue}`);
@@ -686,7 +695,7 @@ export default function App() {
     <div className="panel wide">
       <h3>{L.navModels}</h3>
       <p className="muted">目录：{modelDir || '—'} · 磁盘可用 {disk.freeGb >= 0 ? `${disk.freeGb} GB` : '未知'}
-        · 全部条目约 {totalSizeGb(MODEL_CATALOG)} GB（按需下载）· 共 {MODEL_CATALOG.length} 条</p>
+        · 全部条目约 {totalSizeGb(MODEL_CATALOG)} GB（⚠️ 远超一般磁盘，必须按需下载，INT4/NVFP4 二选一）· 共 {MODEL_CATALOG.length} 条 · 已 pin 官方直链 {pinnedCount()} 条</p>
       <div className="row">
         <button onClick={async () => { const d = await api()?.pickDir(); if (d) { setModelDir(d); ls.set('modelDir', d); } }}>{L.pickModelDir}</button>
         <button onClick={async () => { const d = await api()?.pickDir(); if (d) { setComfyDir(d); ls.set('comfyDir', d); } }}>
@@ -715,9 +724,13 @@ export default function App() {
         <span className="muted">{L.downloadQueue}：{dlQueue.length} · {L.unpinnedNote}</span>
       </div>
       <div className="row">
-        {MODEL_COMBOS.map(c => <button key={c.id} onClick={() =>
-          downloadMany(comboModels(c).map(m => models.find(x => x.id === m.id) || { ...m, installed: false, localPath: '', partialBytes: 0 }))}>
-          {L.comboDownload}：{c.name}</button>)}
+        {MODEL_COMBOS.map(c => {
+          const rec = isComboRecommended(c, matchGpu(gpu).precision);
+          const gb = Math.round(comboBytes(c) / 1e8) / 10;
+          return <button key={c.id} className={rec ? 'primary' : ''} onClick={() =>
+            downloadMany(comboModels(c).map(m => models.find(x => x.id === m.id) || { ...m, installed: false, localPath: '', partialBytes: 0 }))}>
+            {rec ? '⭐ 推荐 · ' : ''}{L.comboDownload}：{c.name}（约 {gb} GB）{rec ? '' : ' · 与你的显卡不匹配'}</button>;
+        })}
       </div>
       <div className="row">
         <button onClick={async () => setNotice((await api()?.envRepair())?.error || '')}>CUDA/FFmpeg 环境修复（{L.pendingIntegration}）</button>

@@ -3,7 +3,7 @@
 本地 AI 视频创作台（**全新自研实现**）：在本机 NVIDIA 显卡上完成**视频换人 / 视频生成 / 超清生图 / AI 超分**。
 实际推理调用上游开源引擎 [sfumato-ai/tela](https://github.com/sfumato-ai/tela) 二进制，模型权重来自上游官方源，均受各自许可证约束。
 
-当前版本：v0.3.1
+当前版本：v0.3.2
 
 ## 原创设计声明
 
@@ -12,6 +12,16 @@
 → 右侧参数抽屉（参数/体检/模型三页）→ 底部任务带（队列横向卡片）。
 配色为自创「墨青底 + 青柠主色 + 琥珀强调」，支持深/浅主题。功能思路为通用工作流借鉴，
 **未复制任何第三方代码、文案、提示词规范文本或素材**，不使用其商标。
+
+## v0.3.2 模型直链 pin（下载真正可用）
+
+- 42 条模型中 **28 条已 pin 官方直链**（HuggingFace 官方仓库核实：精确大小 + LFS SHA256），
+  含主模型 INT4/NVFP4/INT8/BF16、Qwen3-VL 编码器、视频/音频/图像 VAE、Viggle 换人、
+  FastH3、加速 LoRA、ControlNet-Union、RelayVSR/SeedVR2 超分；hf-mirror 同格式镜像可选。
+  ModelScope 无此仓库（已核实）不编造；其余 14 条标「待核实」。
+- 下载自动落 ComfyUI 子目录（diffusion_models/text_encoders/vae/loras/model_patches），
+  远端大小与 pin 不一致直接拒绝；组合包按显卡推荐（INT4/NVFP4 二选一），
+  下载前显示总大小与磁盘可用，空间不足拦截。全部条目约 400GB+，必须按需下载。
 
 ## 功能（全量）
 

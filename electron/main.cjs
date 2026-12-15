@@ -282,7 +282,7 @@ handle('models-scan', (catalog, modelDir, comfyDir, extraDirs) => {
     const fileName = String(m.fileName || '');
     let localPath = scanDirFor(dir, fileName) || scanDirFor(comfyDir, fileName);
     for (const d of extras) { if (localPath) break; localPath = scanDirFor(d, fileName); }
-    const part = path.join(dir, fileName + '.part');
+    const part = path.join(dir, ['diffusion_models','text_encoders','vae','loras','model_patches'].includes(m.subDir) ? m.subDir : '', fileName + '.part');
     return { ...m, installed: !!localPath, localPath, partialBytes: fs.existsSync(part) ? fs.statSync(part).size : 0 };
   });
 });

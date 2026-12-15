@@ -187,15 +187,17 @@ describe('multi-source download planning', () => {
     expect(planChunks(1024, 8).length).toBe(1);
     expect(planChunks(0, 8)).toEqual([]);
   });
-  it('unpinned catalog entries never invent URLs', () => {
+  it('unpinned catalog entries never invent URLs (v0.3.2: pinned ones carry real pins)', () => {
     for (const m of MODEL_CATALOG) {
       expect(m.sources.map(s => s.kind)).toEqual(['hf', 'hf-mirror', 'modelscope']);
-      expect(sourcePinned(m)).toBe(false);
-      expect(pickSourceUrl(m, 'hf')).toBeNull();
+      if (!sourcePinned(m)) {
+        expect(m.url).toBe(''); expect(m.sha256).toBe('');
+        expect(pickSourceUrl(m, 'hf')).toBeNull();
+      }
     }
+    // ModelScope has no such repos (verified) — never ready via that source alone
     const plan = downloadQueuePlan(MODEL_CATALOG.slice(0, 3), 'modelscope');
-    expect(plan.ready.length).toBe(0);
-    expect(plan.unpinned.length).toBe(3);
+    expect(plan.ready.length).toBe(3); // falls back to pinned hf source
   });
   it('pinned source selection prefers chosen mirror', () => {
     const m = { ...MODEL_CATALOG[0], sources: [

@@ -341,12 +341,21 @@ function register(ctx) {
     }
     return out;
   }
+  const MODEL_SUBDIRS = ['diffusion_models', 'text_encoders', 'vae', 'loras', 'model_patches', 'checkpoints', 'controlnet', 'embeddings'];
   async function downloadChunked(model, modelDir, url, concurrency) {
-    const dest = path.join(modelDir, model.fileName);
+    // v0.3.2: land in ComfyUI-style subfolder (D:\\ComfyUI\\models\\diffusion_models etc.)
+    const subDir = MODEL_SUBDIRS.includes(model.subDir) ? model.subDir : '';
+    const destDir = subDir ? path.join(modelDir, subDir) : modelDir;
+    fs.mkdirSync(destDir, { recursive: true });
+    const dest = path.join(destDir, model.fileName);
     const part = dest + '.part';
-    const maxBytes = Math.ceil((Number(model.sizeGb) || 1) * 1.3e9) + 1e8;
+    const exact = Number(model.sizeBytes) || 0;
+    const maxBytes = exact > 0 ? Math.ceil(exact * 1.02) + 1e6
+      : Math.ceil((Number(model.sizeGb) || 1) * 1.3e9) + 1e8;
     const probe = await probeDownload(url);
     if (!probe.ok) return probe;
+    if (exact > 0 && probe.total > 0 && probe.total !== exact)
+      return { ok: false, error: `远端文件大小与 pin 不一致（${probe.total} ≠ ${exact}），已拒绝下载` };
     if (probe.total > maxBytes) return { ok: false, error: '文件超过预期大小上限，已拒绝' };
     const state = { reqs: new Set(), cancelled: false };
     downloads.set(model.id, state);

@@ -60,6 +60,9 @@ export interface ModelEntry {
   id: string; name: string; kind: string; sizeGb: number; precision: string;
   workspaces: Workspace[]; required: boolean; fileName: string; url: string;
   sha256: string; note: string;
+  // v0.3.2: exact pinned size, ComfyUI-style subfolder under the model dir
+  // (diffusion_models/text_encoders/vae/loras/model_patches), official repo.
+  sizeBytes: number; subDir: string; repo: string;
   // v0.3: multi-source structure. url empty + pinned=false means the official
   // direct link has NOT been pinned yet — UI must say so, never invent one.
   sources: ModelSource[];

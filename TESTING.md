@@ -1,5 +1,20 @@
 # 测试记录
 
+## v0.3.2（2026-12-15）模型直链 pin
+
+- 官方源核实（HF API，2026-12-15）：sfumato-ai/MiniMax-H3-INT4、MiniMax-H3-NVFP4、
+  Viggle-Remake-INT4/NVFP4、Comfy-Org/MiniMax-H3、MiniMax-H3-Image、SeedVR2、RelayVSR、
+  lightx2v/Minimax-h3-Turbo、Pika-Labs/Pika-H3-Flex-Turbo-LoRA、FastVideo/FastH3-Omni-Comfy
+  逐文件取 size + LFS sha256 pin 入 catalog（28/42 条）；hf-mirror 同 /resolve/main/ 格式
+  （实测当时 502，格式已核实）；ModelScope API 查无此仓库，保持未 pin 不编造。
+- 下载器实测（真实网络）：小文件全量下载 + SHA256 校验 + 子目录落盘通过；
+  音频 VAE（605MB）8 分片下载中途取消，分片保留，续传继续增长（13.3MB→20.6MB）。
+- `npm test` 79/79（新增 v032 5 项：pin 完整性/镜像格式/子目录/组合推荐/队列计划）；
+  `npm run build` 通过；主进程语法检查通过。
+- 未实测：大模型（10GB+）完整下载（逻辑与小文件同路，断点续传已验证）；Maria 机器
+  D:\\ComfyUI 目录实际落盘与引擎加载（需她下载后确认）。
+
+
 ## v0.1.0（2026-12-15）
 
 - `npm test`：13/13 通过（参数门禁 L0–L6、帧网格对齐、显存估算、NVFP4 架构拦截、命令编译、种子落值、日志进度解析、队列状态机/重排/重试、nvidia-smi 解析、模型目录必需项）
