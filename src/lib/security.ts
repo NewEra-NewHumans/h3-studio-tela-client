@@ -1,5 +1,5 @@
 // Self-developed security helpers (renderer mirror of main-process rules).
-export const ALLOWED_DOWNLOAD_HOSTS = ['huggingface.co', 'hf.co', 'modelscope.cn', 'github.com', 'objects.githubusercontent.com'];
+export const ALLOWED_DOWNLOAD_HOSTS = ['huggingface.co', 'hf.co', 'modelscope.cn', 'github.com', 'objects.githubusercontent.com', 'hf-mirror.com', 'api.github.com'];
 export function hostAllowed(hostname: string): boolean {
   const h = hostname.toLowerCase();
   return ALLOWED_DOWNLOAD_HOSTS.some(a => h === a || h.endsWith('.' + a));

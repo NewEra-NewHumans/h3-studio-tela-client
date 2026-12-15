@@ -5,7 +5,8 @@ import type { ModelEntry, Workspace } from './types';
 // those honestly instead of pretending one-click download exists.
 const m = (id: string, name: string, kind: string, sizeGb: number, precision: string,
   workspaces: Workspace[], required: boolean, fileName: string, note = ''): ModelEntry =>
-  ({ id, name, kind, sizeGb, precision, workspaces, required, fileName, url: '', sha256: '', note });
+  ({ id, name, kind, sizeGb, precision, workspaces, required, fileName, url: '', sha256: '', note,
+    sources: [{ kind: 'hf', url: '', pinned: false }, { kind: 'hf-mirror', url: '', pinned: false }, { kind: 'modelscope', url: '', pinned: false }] });
 
 export const MODEL_CATALOG: ModelEntry[] = [
   m('h3-ref2va-int4', 'MiniMax-H3 Ref2VA（换人/多参）INT4', '主模型', 18, 'INT4', ['swap', 'generate'], true, 'h3-ref2va-int4.safetensors', 'RTX 30/40 系推荐'),
@@ -54,3 +55,18 @@ export const MODEL_CATALOG: ModelEntry[] = [
 export const requiredFor = (ws: string) => MODEL_CATALOG.filter(x => x.required && x.workspaces.includes(ws as never));
 export const totalSizeGb = (list: ModelEntry[]) => Math.round(list.reduce((s, x) => s + x.sizeGb, 0) * 10) / 10;
 export const modelsForWorkspace = (ws: Workspace) => MODEL_CATALOG.filter(x => x.workspaces.includes(ws));
+
+// v0.3: combo packs (own grouping) for one-click queue download. A combo only
+// queues entries whose official source is pinned; unpinned ones are reported.
+export interface ModelCombo { id: string; name: string; modelIds: string[]; }
+export const MODEL_COMBOS: ModelCombo[] = [
+  { id: 'combo-swap-int4', name: '换人入门组合（INT4）', modelIds: ['h3-ref2va-int4', 'qwen3vl-int4', 'vae-video', 'vae-audio'] },
+  { id: 'combo-generate-int4', name: '视频生成组合（INT4）', modelIds: ['h3-fl2va-int4', 'qwen3vl-int4', 'vae-video', 'lora-lightx2v'] },
+  { id: 'combo-image-int4', name: '超清生图组合（INT4）', modelIds: ['h3-image-int4', 'qwen3vl-int4', 'vae-image'] },
+  { id: 'combo-upscale', name: 'AI 超分组合', modelIds: ['upscale-relay', 'selflift'] },
+  { id: 'combo-50series', name: 'RTX 50 系组合（NVFP4）', modelIds: ['h3-ref2va-nvfp4', 'qwen3vl-nvfp4', 'vae-video'] },
+];
+export const comboModels = (combo: ModelCombo) =>
+  combo.modelIds.map(id => MODEL_CATALOG.find(m => m.id === id)).filter(Boolean) as ModelEntry[];
+export const sourcePinned = (m: ModelEntry, kind?: string) =>
+  m.sources.some(s => s.pinned && s.url && (!kind || s.kind === kind)) || (!!m.url && !!m.sha256);

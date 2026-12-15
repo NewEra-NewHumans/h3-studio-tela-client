@@ -3,7 +3,8 @@ import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 
 const root = join(__dirname, '..');
-const main = readFileSync(join(root, 'electron/main.cjs'), 'utf8');
+const main = readFileSync(join(root, 'electron/main.cjs'), 'utf8')
+  + readFileSync(join(root, 'electron/features03.cjs'), 'utf8'); // v0.3 主进程拆分
 const preload = readFileSync(join(root, 'electron/preload.cjs'), 'utf8');
 const html = readFileSync(join(root, 'index.html'), 'utf8');
 const workflow = readFileSync(join(root, '.github/workflows/release.yml'), 'utf8');
@@ -31,8 +32,18 @@ describe('security audit v0.2.1', () => {
     expect(workflow).toContain('npm ci');
     expect(workflow).not.toContain('pull_request_target');
   });
+  it('v0.3: MCP loopback default, LAN explicit, token rotation, opaque media', () => {
+    expect(main).toContain("mcpLan ? '0.0.0.0' : '127.0.0.1'");
+    expect(main).toContain('mcp-rotate-token');
+    expect(main).toContain('media-');
+    expect(main).not.toContain('shell: true');
+  });
+  it('v0.3: update download whitelist + no silent replace', () => {
+    expect(main).toContain('拒绝非白名单更新主机');
+    expect(main).toContain('update-download');
+  });
   it('MCP host check + timing-safe token + inbox cap', () => {
     expect(main).toContain('timingSafeEqual');
-    expect(main).toContain('inbox full');
+    expect(main).toContain('收件箱已满');
   });
 });

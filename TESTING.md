@@ -42,3 +42,25 @@
 - 生成 package-lock.json，CI 改 npm ci；npm audit 端点被本地 registry 策略拒绝（403 policy_denied），依赖漏洞以 WebSearch 交叉核对（见安全审核报告）。
 - API key 不再下发渲染进程（AI 写词改主进程调用）；引擎只允许名为 tela(.exe) 的二进制；下载强制 SHA256 pin+大小上限；删除/输出目录与扩展名守卫；MCP Host 校验+恒定时间令牌比较+收件箱上限；CSP 收紧 connect-src；dev/preview 只绑 127.0.0.1。
 - 测试 32/32 通过，构建通过。
+
+## v0.3.0（2026-12-15）P0 功能差距补齐
+
+- 新增纯逻辑 `src/lib/v03.ts` + 主进程模块 `electron/features03.cjs`（自有版面/自研实现，
+  安全措施延续 v0.2.1 不回退）。
+- `npm test`：新增 `tests/v03.test.ts` 25 项（快捷键映射、历史归档/批量删/重跑、队列重启恢复、
+  PNG/JPEG+EXIF/WebP/GIF/MP4 tkhd 自研探测、上传去重、非 ASCII 中转命名与参数改写、日志脱敏、
+  提示词结构校验+一次纠错重试、@联想、词库迁移、RefMod 校验/归一化、分片规划、多源选择与
+  未 pin 不编造、组合包引用、自更新版本/跳过/资产选择、MCP 工具面、拆分计划/concat 转义、
+  向导进度、三语词条对齐、镜像主机白名单）。
+- 主进程集成实测（mock Electron ctx + 真 ffmpeg 8.1.2 + 真 HTTP 回环）：MP4 探测 320×240、
+  SHA-256、中文路径中转到 ASCII 目录、末帧提取、故事板拆分 2 段、无损拼接、输出目录外拆分被拒、
+  日志脱敏、未 pin/无 SHA/非白名单主机下载被拒、更新包非白名单被拒、MCP 11 工具 tools/list 与
+  逐个调用（上传不透明 ID 且不泄路径、类型不符拒绝、四类提交、末帧、队列/历史/能力/状态、取消事件）、
+  令牌轮换后旧令牌 401。
+- `npm run build` + `node --check electron/*.cjs`：通过（见发版记录）。
+
+## v0.3.0 未实测（需 Maria 机器/key/官方源 pin）
+
+- 真实引擎生成与 CLI 旗标联调（同前）；分片下载对真实 HF/ModelScope 源的实测（直链未 pin，
+  逻辑与守卫已测）；LLM 模型列表/连通/写词真实接口（无 key）；自更新真实 Release 下载
+  （仓库尚无 Release）；MCP 局域网模式真机；Electron GUI 真机与 Windows 安装包。

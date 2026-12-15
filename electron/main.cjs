@@ -1,4 +1,4 @@
-// H3 Studio-Tela客户端 — Electron 主进程（全新自研，v0.2 安全强化）
+// H3 Studio-Tela客户端 — Electron 主进程（全新自研，v0.3）
 // 职责：显卡/引擎检测、模型下载、任务子进程、画廊、MCP、自更新检查、密钥加密存储。
 // 生成调用上游 tela 引擎二进制（按其许可证）；无引擎明确报错，不假装生成。
 // 安全：sandbox+contextIsolation、CSP、IPC 白名单+发送者校验+参数校验、
@@ -14,7 +14,6 @@ const https = require('https');
 const { spawn, execFile } = require('child_process');
 
 let win = null;
-const downloads = new Map();
 const running = new Map();
 const send = (ev) => { if (win && !win.isDestroyed()) win.webContents.send('h3-event', ev); };
 const isPortable = () => !!process.env.PORTABLE_EXECUTABLE_DIR;
@@ -23,7 +22,7 @@ const defaultModelDir = () => path.join(baseDir(), 'models');
 const defaultOutputDir = () => path.join(baseDir(), 'outputs');
 
 // ---------- 安全工具 ----------
-const ALLOWED_HOSTS = ['huggingface.co', 'hf.co', 'modelscope.cn', 'github.com', 'objects.githubusercontent.com', 'api.github.com'];
+const ALLOWED_HOSTS = ['huggingface.co', 'hf.co', 'modelscope.cn', 'github.com', 'objects.githubusercontent.com', 'api.github.com', 'hf-mirror.com'];
 const hostAllowed = (h) => ALLOWED_HOSTS.some(a => h === a || h.endsWith('.' + a));
 function redact(text) {
   return String(text)
@@ -60,6 +59,13 @@ function handle(channel, fn) {
   });
 }
 
+// v0.3 功能模块：日志/媒体/FFmpeg/LLM/分片下载/自更新/MCP（见 features03.cjs）
+const v03 = require('./features03.cjs').register({
+  handle, send, baseDir, redact, isStr, hostAllowed, insideDir, isSafeContainerDir,
+  hasExt, hasTraversal, readSecret: (name) => readSecret(name),
+  defaultOutputDir, defaultModelDir, app, shell,
+});
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1500, height: 940, minWidth: 1120, minHeight: 700,
@@ -90,7 +96,7 @@ function createWindow() {
 }
 
 app.whenReady().then(createWindow);
-app.on('window-all-closed', () => { stopMcp(); if (process.platform !== 'darwin') app.quit(); });
+app.on('window-all-closed', () => { v03.stopMcp(); if (process.platform !== 'darwin') app.quit(); });
 
 // ---------- 显卡 / 引擎 ----------
 function queryGpus() {
@@ -156,7 +162,9 @@ handle('doctor', async (enginePath) => {
     checks[3].detail = `可用 ${free} GB（模型建议预留 40GB+）`;
     checks[3].ok = free >= 20;
   } catch { checks[3].detail = '无法读取'; }
-  return { checks, gpus, engine };
+  const ff = await v03.detectFfmpeg();
+  checks.push({ name: 'FFmpeg', ok: ff.found, detail: ff.found ? ff.version : '未检测到（末帧/拆分/拼接需要，请放 engine 文件夹或加入 PATH）' });
+  return { checks, gpus, engine, ffmpeg: ff };
 });
 
 handle('pick-file', async (kind) => {
@@ -278,73 +286,7 @@ handle('disk-space', async (dir) => {
     return { freeGb: Math.round(st.bavail * st.bsize / 1e9 * 10) / 10, totalGb: Math.round(st.blocks * st.bsize / 1e9 * 10) / 10 };
   } catch { return { freeGb: -1, totalGb: -1 }; }
 });
-function downloadModel(model, modelDir) {
-  return new Promise((resolve) => {
-    if (!model || !isStr(model.fileName, 200) || /[\\/]/.test(model.fileName))
-      return resolve({ ok: false, error: '模型条目不合法' });
-    if (!model.url) return resolve({ ok: false, error: '该模型未内置直链：请按引擎官方源下载后放入模型目录，或关联 ComfyUI 目录复用' });
-    if (!/^[a-f0-9]{64}$/i.test(String(model.sha256 || '')))
-      return resolve({ ok: false, error: '拒绝无 SHA256 pin 的下载（防供应链篡改）' });
-    const maxBytes = Math.ceil((Number(model.sizeGb) || 1) * 1.3e9) + 1e8;
-    fs.mkdirSync(modelDir, { recursive: true });
-    const dest = path.join(modelDir, model.fileName);
-    const part = dest + '.part';
-    let offset = fs.existsSync(part) ? fs.statSync(part).size : 0;
-    const attempt = (url, redirects) => {
-      let u; try { u = new URL(url); } catch { return resolve({ ok: false, error: '下载地址无效' }); }
-      if (u.protocol !== 'https:' || !hostAllowed(u.hostname))
-        return resolve({ ok: false, error: `拒绝非白名单下载主机：${u.hostname}` });
-      const headers = offset > 0 ? { Range: `bytes=${offset}-` } : {};
-      const req = https.get(u, { headers }, (res) => {
-        if ([301, 302, 307, 308].includes(res.statusCode) && res.headers.location) {
-          res.resume();
-          if (redirects > 6) return resolve({ ok: false, error: '重定向过多' });
-          return attempt(new URL(res.headers.location, u).toString(), redirects + 1);
-        }
-        if (res.statusCode === 416) { try { fs.unlinkSync(part); } catch {} offset = 0; return attempt(url, redirects); }
-        if (res.statusCode !== 200 && res.statusCode !== 206) { res.resume(); return resolve({ ok: false, error: `下载失败 HTTP ${res.statusCode}` }); }
-        if (res.statusCode === 200) offset = 0;
-        const total = offset + Number(res.headers['content-length'] || 0);
-        const file = fs.createWriteStream(part, { flags: offset > 0 ? 'a' : 'w' });
-        downloads.set(model.id, { req, file });
-        let received = offset; let lastSent = 0;
-        res.on('data', (chunk) => {
-          received += chunk.length;
-          if (received > maxBytes) { req.destroy(); file.close(); try { fs.unlinkSync(part); } catch {}
-            return resolve({ ok: false, error: '下载超过预期大小上限，已中止并清理' }); }
-          const now = Date.now();
-          if (now - lastSent > 300) { lastSent = now; send({ type: 'model-progress', id: model.id, received, total }); }
-        });
-        res.pipe(file);
-        file.on('finish', () => {
-          downloads.delete(model.id);
-          if (model.sha256) {
-            const hash = crypto.createHash('sha256');
-            const rs = fs.createReadStream(part);
-            rs.on('data', d => hash.update(d));
-            rs.on('end', () => {
-              if (hash.digest('hex') !== String(model.sha256).toLowerCase()) {
-                try { fs.unlinkSync(part); } catch {}
-                return resolve({ ok: false, error: 'SHA256 校验失败，已删除坏文件请重试' });
-              }
-              fs.renameSync(part, dest); resolve({ ok: true, path: dest });
-            });
-          } else { fs.renameSync(part, dest); resolve({ ok: true, path: dest }); }
-        });
-        file.on('error', (e) => resolve({ ok: false, error: redact(e.message || e) }));
-      });
-      req.on('error', (e) => resolve({ ok: false, error: redact(e.message || e) }));
-    };
-    attempt(model.url, 0);
-  });
-}
-handle('model-download', (model, modelDir) =>
-  downloadModel(model, isStr(modelDir, 1000) && modelDir ? modelDir : defaultModelDir()));
-handle('model-download-cancel', (id) => {
-  const d = downloads.get(id);
-  if (d) { try { d.req.destroy(); d.file.close(); } catch {} downloads.delete(id); return true; }
-  return false;
-});
+// 模型下载（多源分片/续传/校验）在 features03.cjs 注册
 handle('model-delete', (p, modelDir) => {
   // 只允许删模型目录（含 ComfyUI 关联目录由渲染层传 modelDir 校验）内的文件
   const dir = isStr(modelDir, 1000) && modelDir ? modelDir : defaultModelDir();
@@ -381,13 +323,14 @@ handle('task-run', async (task) => {
   if (!engine.found) return { ok: false, error: '未检测到上游引擎二进制，生成待接入：请先在「引擎」页下载或指定 tela 引擎路径' };
   fs.mkdirSync(path.dirname(task.outputPath), { recursive: true });
   return new Promise((resolve) => {
+    v03.logLine('info', 'task', `任务 ${task.id} 开始执行`);
     const child = spawn(engine.path, task.args, { shell: false, windowsHide: true });
     running.set(task.id, child);
     let tail = '';
     const onData = (buf) => {
       const text = redact(buf.toString());
       tail = (tail + text).slice(-4000);
-      for (const line of text.split(/\r?\n/).filter(Boolean)) send({ type: 'task-log', id: task.id, line });
+      for (const line of text.split(/\r?\n/).filter(Boolean)) { send({ type: 'task-log', id: task.id, line }); v03.logLine('info', 'engine', line); }
     };
     child.stdout.on('data', onData);
     child.stderr.on('data', onData);
@@ -459,74 +402,4 @@ handle('open-folder', (p) => {
   return true;
 });
 
-// ---------- 自更新检查（用户触发，只查不自动装） ----------
-handle('update-check', (repo) => new Promise((resolve) => {
-  const slug = 'NewEra-NewHumans/h3-studio-tela-client'; // fixed: renderer cannot redirect update check
-  const req = https.get(`https://api.github.com/repos/${slug}/releases/latest`,
-    { headers: { 'User-Agent': 'H3-Studio-Client', Accept: 'application/vnd.github+json' } }, (res) => {
-      let body = '';
-      res.on('data', c => { body += c; if (body.length > 1e6) req.destroy(); });
-      res.on('end', () => {
-        try {
-          const data = JSON.parse(body);
-          if (res.statusCode !== 200) return resolve({ ok: false, error: `检查失败 HTTP ${res.statusCode}（仓库可能暂无 Release）` });
-          resolve({ ok: true, latest: data.tag_name || '', current: 'v' + app.getVersion(),
-            url: data.html_url || '', notes: String(data.body || '').slice(0, 2000) });
-        } catch { resolve({ ok: false, error: '更新信息解析失败' }); }
-      });
-    });
-  req.on('error', (e) => resolve({ ok: false, error: redact(e.message || e) }));
-  req.setTimeout(15000, () => req.destroy(new Error('超时')));
-}));
-
-// ---------- MCP Server（本机回环 + 令牌，默认关） ----------
-let mcpServer = null;
-let mcpToken = '';
-const mcpInbox = []; // 外部 AI 提交的任务，渲染层拉取入队
-function stopMcp() { if (mcpServer) { try { mcpServer.close(); } catch {} mcpServer = null; } }
-handle('mcp-start', (port) => new Promise((resolve) => {
-  stopMcp();
-  mcpToken = crypto.randomBytes(24).toString('hex');
-  const listenPort = Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : 8765;
-  mcpServer = http.createServer((req, res) => {
-    const reply = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
-    const host = String(req.headers.host || '');
-    if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)) return reply(403, { error: 'bad host' });
-    const given = Buffer.from(String(req.headers.authorization || ''));
-    const expect = Buffer.from(`Bearer ${mcpToken}`);
-    if (given.length !== expect.length || !crypto.timingSafeEqual(given, expect)) return reply(401, { error: 'unauthorized' });
-    if (req.method !== 'POST') return reply(405, { error: 'method not allowed' });
-    let body = '';
-    req.on('data', c => { body += c; if (body.length > 1e6) req.destroy(); });
-    req.on('end', () => {
-      let msg; try { msg = JSON.parse(body); } catch { return reply(400, { error: 'bad json' }); }
-      const id = msg.id ?? null;
-      const tools = [
-        { name: 'h3_generate', description: '提交视频生成任务到 H3 Studio-Tela客户端队列', inputSchema: { type: 'object', properties: { prompt: { type: 'string' }, workspace: { type: 'string', enum: ['swap', 'generate', 'image', 'upscale'] } }, required: ['prompt'] } },
-        { name: 'h3_status', description: '查询待入队任务数', inputSchema: { type: 'object', properties: {} } },
-      ];
-      if (msg.method === 'tools/list') return reply(200, { jsonrpc: '2.0', id, result: { tools } });
-      if (msg.method === 'tools/call') {
-        const name = msg.params?.name; const args = msg.params?.arguments || {};
-        if (name === 'h3_generate') {
-          if (!isStr(args.prompt, 4000) || !args.prompt.trim())
-            return reply(200, { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: 'prompt 不能为空' }], isError: true } });
-          const ws = ['swap', 'generate', 'image', 'upscale'].includes(args.workspace) ? args.workspace : 'generate';
-          if (mcpInbox.length >= 50) return reply(429, { error: 'inbox full' });
-          mcpInbox.push({ workspace: ws, prompt: args.prompt, at: Date.now() });
-          send({ type: 'mcp-task', workspace: ws, prompt: args.prompt });
-          return reply(200, { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: '已提交到客户端队列（需引擎与模型就绪后在界面确认生成）' }] } });
-        }
-        if (name === 'h3_status')
-          return reply(200, { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `待入队 ${mcpInbox.length} 个` }] } });
-        return reply(200, { jsonrpc: '2.0', id, error: { code: -32601, message: 'unknown tool' } });
-      }
-      return reply(200, { jsonrpc: '2.0', id, error: { code: -32601, message: 'method not found' } });
-    });
-  });
-  mcpServer.on('error', (e) => resolve({ ok: false, error: redact(e.message || e) }));
-  mcpServer.listen(listenPort, '127.0.0.1', () =>
-    resolve({ ok: true, url: `http://127.0.0.1:${listenPort}/mcp`, token: mcpToken }));
-}));
-handle('mcp-stop', () => { stopMcp(); return true; });
-handle('mcp-inbox', () => mcpInbox.splice(0, mcpInbox.length));
+// 自更新（检查+下载）与 MCP Server（11 工具）在 features03.cjs 注册

@@ -52,12 +52,17 @@ export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' 
 export interface Task {
   id: string; workspace: Workspace; title: string; status: TaskStatus;
   progress: number; log: string[]; createdAt: number; output: string;
-  params: GenParams; error: string; seedUsed?: number; elapsedSec?: number;
+  params: GenParams; error: string; seedUsed?: number; elapsedSec?: number; finishedAt?: number;
 }
+export type DownloadSourceKind = 'hf' | 'hf-mirror' | 'modelscope';
+export interface ModelSource { kind: DownloadSourceKind; url: string; pinned: boolean; }
 export interface ModelEntry {
   id: string; name: string; kind: string; sizeGb: number; precision: string;
   workspaces: Workspace[]; required: boolean; fileName: string; url: string;
   sha256: string; note: string;
+  // v0.3: multi-source structure. url empty + pinned=false means the official
+  // direct link has NOT been pinned yet — UI must say so, never invent one.
+  sources: ModelSource[];
 }
 export interface ModelState extends ModelEntry { installed: boolean; localPath: string; partialBytes: number; }
 export interface Recipe {
@@ -68,3 +73,13 @@ export interface Project {
   id: string; name: string; createdAt: number; updatedAt: number;
   params: Record<Workspace, GenParams>;
 }
+export interface HistoryEntry {
+  id: string; taskId: string; workspace: Workspace; title: string;
+  status: 'done' | 'failed' | 'cancelled'; createdAt: number; finishedAt: number;
+  output: string; error: string; seedUsed?: number; elapsedSec?: number;
+  params: GenParams;
+}
+export interface PromptEntry {
+  id: string; text: string; createdAt: number; temp: boolean; name: string;
+}
+export interface LogEntry { seq: number; at: number; level: 'info' | 'warn' | 'error'; source: string; text: string; }
