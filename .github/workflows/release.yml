@@ -18,6 +18,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: npm ci
+      - run: npm run icons
       - run: npm test
       - run: npm run build
       - run: npx electron-builder --win nsis portable --x64
@@ -31,6 +32,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: npm ci
+      - run: npm run icons
       - run: npm run build
       - run: npx electron-builder --mac dmg zip --arm64 --x64
       - uses: actions/upload-artifact@v4
