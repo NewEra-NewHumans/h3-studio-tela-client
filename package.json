@@ -1,0 +1,87 @@
+{
+  "build": {
+    "appId": "studio.h3.client",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "electron/**",
+      "package.json"
+    ],
+    "mac": {
+      "category": "public.app-category.video",
+      "target": [
+        {
+          "arch": [
+            "arm64",
+            "x64"
+          ],
+          "target": "dmg"
+        },
+        {
+          "arch": [
+            "arm64",
+            "x64"
+          ],
+          "target": "zip"
+        }
+      ]
+    },
+    "nsis": {
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "H3-Studio-Tela-Setup-${version}.exe",
+      "createDesktopShortcut": true,
+      "oneClick": false,
+      "shortcutName": "H3 Studio-Tela客户端"
+    },
+    "portable": {
+      "artifactName": "H3-Studio-Tela-免安装-${version}.exe"
+    },
+    "productName": "H3 Studio-Tela客户端",
+    "win": {
+      "target": [
+        {
+          "arch": [
+            "x64"
+          ],
+          "target": "nsis"
+        },
+        {
+          "arch": [
+            "x64"
+          ],
+          "target": "portable"
+        }
+      ]
+    }
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "description": "H3 Studio-Tela客户端 — 本地 AI 视频生成/换人/生图/超分工作台（调用上游 tela 引擎）",
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.7.0",
+    "electron": "^44.12.2",
+    "electron-builder": "^26.18.0",
+    "typescript": "^5.6.3",
+    "vite": "^6.4.6",
+    "vitest": "^3.2.7"
+  },
+  "main": "electron/main.cjs",
+  "name": "h3-studio-tela-client",
+  "private": true,
+  "scripts": {
+    "build": "tsc -b && vite build",
+    "dev": "vite",
+    "dist:mac": "electron-builder --mac dmg zip --arm64 --x64",
+    "dist:win": "electron-builder --win nsis portable --x64",
+    "electron": "electron .",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "version": "0.2.0"
+}
