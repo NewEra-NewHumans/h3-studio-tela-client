@@ -21,7 +21,7 @@ jobs:
       - run: npm run icons
       - run: npm test
       - run: npm run build
-      - run: npx electron-builder --win nsis portable --x64
+      - run: npx electron-builder --win nsis portable --x64 --publish never
       - uses: actions/upload-artifact@v4
         with: { name: windows-installer-and-portable, path: release/*.exe }
   macos:
@@ -34,7 +34,7 @@ jobs:
       - run: npm ci
       - run: npm run icons
       - run: npm run build
-      - run: npx electron-builder --mac dmg zip --arm64 --x64
+      - run: npx electron-builder --mac dmg zip --arm64 --x64 --publish never
       - uses: actions/upload-artifact@v4
         with: { name: macos-dmg-and-zip, path: 'release/*.dmg release/*.zip' }
   release:
