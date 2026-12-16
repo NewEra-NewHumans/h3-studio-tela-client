@@ -45,10 +45,12 @@ describe('command compile', () => {
   it('builds swap args with refs and snapped frames', () => {
     const p = { ...defaultParams('swap'), prompt: 'hello', refVideo: 'a.mp4', refImages: ['c.png'], durationSec: 5, fps: 24 };
     const args = buildEngineArgs(p, { modelDir: 'D:/models', outputPath: 'out.mp4', seed: 42 });
-    expect(args).toContain('ref2va');
+    expect(args[0]).toBe('render');
+    expect(args).toContain('minimax-h3-ref2va-int4.safetensors');
     expect(args[args.indexOf('--frames') + 1]).toBe('124');
     expect(args[args.indexOf('--seed') + 1]).toBe('42');
-    expect(args[args.indexOf('--ref-video') + 1]).toBe('a.mp4');
+    expect(args).toContain('a.mp4');
+    expect(args).not.toContain('--mode');
   });
   it('seed -1 resolves to concrete value', () => {
     expect(resolveSeed(-1, () => 0.5)).toBeGreaterThan(0);

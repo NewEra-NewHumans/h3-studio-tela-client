@@ -96,9 +96,8 @@ describe('full-function gates & command', () => {
       storyboard: [{ ...newShot(0), prompt: 'shot one' }],
       loras: [{ path: 'a.safetensors', strength: 0.7, mount: 'dit' as const }] };
     const args = buildEngineArgs(p, { modelDir: 'D:/m', outputPath: 'o.mp4', seed: 1 });
-    expect(args).toContain('storyboard');
-    expect(args).toContain('--storyboard-json');
-    expect(args).toContain('--chain-upscale');
+    expect(args).toContain('--shots-inline');
+    expect(args).toContain('--upscaler');
     expect(args.filter(a => a === '--lora')).toHaveLength(1);
   });
   it('queue supports pause/resume', () => {

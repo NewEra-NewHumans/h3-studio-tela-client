@@ -322,7 +322,7 @@ handle('task-run', async (task) => {
   if (!isSafeContainerDir(outDir) || !insideDir(path.dirname(task.outputPath) === outDir ? task.outputPath : task.outputPath, outDir)
     && path.resolve(path.dirname(task.outputPath)) !== path.resolve(outDir))
     return { ok: false, error: '输出必须位于输出目录内，已拒绝' };
-  const ALLOWED_FLAGS = new Set(['--mode','--model-dir','--model','--precision','--device','--prompt','--negative-prompt','--ref-video','--ref-image','--ref-audio','--first-frame','--last-frame','--input','--mask','--inpaint-strength','--dub-audio','--continue-frames','--color-transfer','--detect-cuts','--window-segments','--window-overlap-sec','--storyboard-json','--refmod','--width','--height','--frames','--fps','--steps','--cfg','--seed','--sampler','--scheduler','--sigma-knots','--lora','--lora-strength','--lora-mount','--controlnet','--control-strength','--steering','--guidance','--slg','--attention','--vae-decode','--crf','--pixel-format','--cuda-graph','--upscale-factor','--upscale-model','--selflift','--chain-upscale','--vram-strategy','--vram-budget-gb','--host-ram-budget-gb','--spill-dir','--block-stream','--output']);
+  const ALLOWED_FLAGS = new Set(['--preview','--offline','--models','--device','--preset','--checkpoint','--quant','--spark','--ref','--refmod','--first-frame','--last-frame','--canvas','--mask','--denoise','--dub','--extend','--controlnet','--control','--lora','--shots-inline','--size','--frames','--image-vae','--window-frames','--window-overlap','--window-blend','--steps','--cfg','--sampler','--knots','--audio','--crf','--pix-fmt','--seed','--cuda-graph','--upscaler','--vram-budget','--ram-budget','--spill-dir','--prompt','--prompt-neg','-i','-o']);
   for (const a of task.args) if (a.startsWith('--') && !ALLOWED_FLAGS.has(a))
     return { ok: false, error: `不允许的引擎参数：${a}` };
   const engine = await detectEngine(isStr(task.enginePath, 1000) ? task.enginePath : '');
@@ -330,11 +330,20 @@ handle('task-run', async (task) => {
   fs.mkdirSync(path.dirname(task.outputPath), { recursive: true });
   return new Promise((resolve) => {
     v03.logLine('info', 'task', `任务 ${task.id} 开始执行`);
-    const child = spawn(engine.path, task.args, { shell: false, windowsHide: true });
+    // --shots-inline <json> -> temp file + --shots @file (engine contract)
+    const runArgs = [...task.args];
+    const si = runArgs.indexOf('--shots-inline');
+    if (si >= 0) {
+      const shotsFile = path.join(outDir, `.shots-${task.id}.json`);
+      try { fs.writeFileSync(shotsFile, runArgs[si + 1] || '[]'); } catch { /* engine will report */ }
+      runArgs.splice(si, 2, '--shots', '@' + shotsFile);
+    }
+    const child = spawn(engine.path, runArgs, { shell: false, windowsHide: true });
     running.set(task.id, child);
-    let tail = '';
+    let head = ''; let tail = '';
     const onData = (buf) => {
       const text = redact(buf.toString());
+      if (head.length < 4000) head = (head + text).slice(0, 4000);
       tail = (tail + text).slice(-4000);
       for (const line of text.split(/\r?\n/).filter(Boolean)) { send({ type: 'task-log', id: task.id, line }); v03.logLine('info', 'engine', line); }
     };
@@ -350,7 +359,13 @@ handle('task-run', async (task) => {
             JSON.stringify({ taskId: task.id, args: task.args.map(a => redact(a)), finishedAt: Date.now() }, null, 2));
         } catch { /* ignore */ }
         resolve({ ok: true, output: task.outputPath });
-      } else resolve({ ok: false, error: `引擎退出码 ${code}。日志尾部：${tail.slice(-600)}` });
+      } else {
+        // 参数错误时引擎先打错误行再打整页 usage，尾部全是 help；优先显示头部错误行
+        const lines = (head + '\n' + tail).split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+        const errLines = lines.filter(l => /error|unknown|invalid|unrecognized|failed|not found|no such|missing|requires|incompatible/i.test(l) && !/^usage:/i.test(l));
+        const shown = [...new Set(errLines.length ? errLines : lines)].slice(0, 4).join('\n');
+        resolve({ ok: false, error: `引擎退出码 ${code}。${shown ? '\n' + shown : ''}` });
+      }
     });
   });
 });

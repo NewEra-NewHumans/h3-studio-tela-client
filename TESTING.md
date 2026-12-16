@@ -1,5 +1,14 @@
 # 测试记录
 
+## v0.3.3（2026-12-16）引擎 CLI 校准
+
+- 触发：Maria 首次真实生成引擎退出码 1，日志尾部为 usage/help，系命令编译层自创参数
+  （--mode/--model-dir/--precision/--ref-video/--output 等）引擎不认。
+- 校准依据：上游 sfumato-ai/tela 官方 docs/cli.md（只读核对，未运行上游代码）。
+- `npm test` 85/85（新增 v033 6 项：四工作区参数映射、旧参数零残留、错误行优先）；
+  构建通过，主进程语法、workflow YAML 通过。
+- 未实测：Maria 机器真实生成（待 v0.3.3 发版后她重试同一任务）。
+
 ## v0.3.2（2026-12-15）模型直链 pin
 
 - 官方源核实（HF API，2026-12-15）：sfumato-ai/MiniMax-H3-INT4、MiniMax-H3-NVFP4、
