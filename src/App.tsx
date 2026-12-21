@@ -6,7 +6,7 @@ import { validateParams, hasError, estimateVramGb, align32 } from './lib/validat
 import { buildEngineArgs, resolveSeed, parseProgress, previewCommand } from './lib/command';
 import { transition, moveTask, nextQueued, runningTask } from './lib/queue';
 import { recommendedPrecision, matchGpu, gpuSignature } from './lib/gpu';
-import { t, type Lang } from './lib/i18n';
+import { t, normalizeLang, type Lang } from './lib/i18n';
 import { BUILTIN_RECIPES, makeRecipe, serializeRecipe, parseRecipeImport, recipeFromComfyWorkflow,
   newShot, storyboardTotalSec, chainStoryboard, checkPrompt, promptTemplate, mentionSuggestions,
   dedupeGallery, paginate, parseWindowSegments } from './lib/features';
@@ -29,7 +29,7 @@ const WS_LIST: Workspace[] = ['swap', 'generate', 'image', 'upscale'];
 const mergeParams = (ws: Workspace, saved: any): GenParams => ({ ...defaultParams(ws), ...(saved || {}), workspace: ws });
 
 export default function App() {
-  const [lang, setLang] = useState<Lang>(() => ls.get('lang', 'zh'));
+  const [lang, setLang] = useState<Lang>(() => normalizeLang(ls.get('lang', 'zh')));
   const L = t(lang);
   const [theme, setTheme] = useState<'dark' | 'light'>(() => ls.get('theme', 'dark'));
   const [page, setPage] = useState<Page>('generate');
@@ -299,7 +299,7 @@ export default function App() {
       else if (action === 'page-logs') setPage('logs');
       else if (action === 'toggle-mode') setMode(mode === 'beginner' ? 'pro' : 'beginner');
       else if (action === 'toggle-theme') setTheme(theme === 'dark' ? 'light' : 'dark');
-      else if (action === 'toggle-lang') setLang(lang === 'zh' ? 'zh-tw' : lang === 'zh-tw' ? 'en' : 'zh');
+      else if (action === 'toggle-lang') setLang(lang === 'zh' ? 'en' : lang === 'en' ? 'fil' : lang === 'fil' ? 'zh-tw' : 'zh');
       else if (action === 'help') setShowShortcuts(v => !v);
       else if (action === 'save-project') saveProject();
       else if (action === 'close') { setShowShortcuts(false); setPromptExpand(false); setMentionBox(null); setNotice(''); }
@@ -330,10 +330,10 @@ export default function App() {
     <section className="canvas">
       <div className="canvas-head">
         <strong>{WS_LIST.includes(page as Workspace) ? L[ws] : page}</strong>
-        <span className={`pill ${engine.found ? 'ok' : 'bad'}`}>{engine.found ? `引擎 ${engine.version}` : L.engineMissing}</span>
+        <span className={`pill ${engine.found ? 'ok' : 'bad'}`}>{engine.found ? `${L.engineWord} ${engine.version}` : L.engineMissing}</span>
         <span className="pill">{mode === 'beginner' ? L.beginner : L.pro}</span>
         <span className="spacer" />
-        <select value={p.compareMode} onChange={e => setP({ compareMode: e.target.value as any })} title="对比模式">
+        <select value={p.compareMode} onChange={e => setP({ compareMode: e.target.value as any })} title={L.compareMode}>
           <option value="none">{L.compareNone}</option><option value="side-by-side">{L.compareSide}</option>
           <option value="onion">{L.compareOnion}</option><option value="wipe">{L.compareWipe}</option>
         </select>
@@ -342,9 +342,9 @@ export default function App() {
         {stageMedia ? <>
           {isVideoPath
             ? <video src={`file://${stageMedia}`} controls />
-            : <img src={`file://${stageMedia}`} alt="舞台预览" />}
+            : <img src={`file://${stageMedia}`} alt={L.stagePreview} />}
           {p.compareMode !== 'none' && p.refImages[0] && p.refImages[0] !== stageMedia &&
-            <img className="compare-layer" src={`file://${p.refImages[0]}`} alt="对比层"
+            <img className="compare-layer" src={`file://${p.refImages[0]}`} alt={L.compareLayerAlt}
               style={p.compareMode === 'wipe' ? { clipPath: `inset(0 ${100 - wipe}% 0 0)` } : undefined} />}
           {p.compareMode === 'wipe' &&
             <input className="wipe-range" type="range" min={0} max={100} value={wipe} onChange={e => setWipe(Number(e.target.value))} />}
@@ -355,8 +355,8 @@ export default function App() {
         </div>}
       </div>
       <div className="canvas-foot">
-        <span className="muted">{p.width}×{p.height} · {p.durationSec}s · 预计显存 {estimateVramGb(p)} GB
-          {gpu ? ` / ${gpu.name} ${(gpu.vramTotalMb / 1024).toFixed(0)}GB` : ' · 未检测到 NVIDIA 显卡'}</span>
+        <span className="muted">{p.width}×{p.height} · {p.durationSec}s · {L.estVram} {estimateVramGb(p)} GB
+          {gpu ? ` / ${gpu.name} ${(gpu.vramTotalMb / 1024).toFixed(0)}GB` : ` · ${L.noNvidia}`}</span>
         <span className="spacer" />
         <button onClick={() => setShowCmd(!showCmd)}>{L.commandPreview}</button>
         <button onClick={() => submit(4)} disabled={!engine.found}>{L.batchQueue}</button>
@@ -380,11 +380,11 @@ export default function App() {
         <FilePick label={L.charImage} value={p.refImages[0] || ''} kind="image"
           onPick={(v: string) => setP({ refImages: v ? [v, ...p.refImages.slice(1)] : p.refImages.slice(1) })} />
         {p.swapMode === 'inpaint' && <>
-          <FilePick label="蒙版图（白=重绘区）" value={p.maskImage} kind="image" onPick={(v: string) => setP({ maskImage: v })} />
-          <Num label="重绘强度" k="inpaintStrength" step={0.1} />
+          <FilePick label={L.maskImage} value={p.maskImage} kind="image" onPick={(v: string) => setP({ maskImage: v })} />
+          <Num label={L.inpaintStrength} k="inpaintStrength" step={0.1} />
         </>}
-        {p.swapMode === 'dub' && <FilePick label="新音轨（无损换音）" value={p.dubAudio} kind="audio" onPick={(v: string) => setP({ dubAudio: v })} />}
-        {p.swapMode === 'continue' && <Num label="续写帧数" k="continueFrames" step={17} />}
+        {p.swapMode === 'dub' && <FilePick label={L.dubAudio} value={p.dubAudio} kind="audio" onPick={(v: string) => setP({ dubAudio: v })} />}
+        {p.swapMode === 'continue' && <Num label={L.continueFrames} k="continueFrames" step={17} />}
         <Check label={L.trial} k="trial5s" />
         <Check label={L.colorTransfer} k="colorTransfer" />
         <Check label={L.detectCuts} k="detectCuts" />
@@ -400,11 +400,11 @@ export default function App() {
         <FilePick label={L.refAudio} value={p.refAudio} kind="audio" onPick={(v: string) => setP({ refAudio: v })} />
         <label>{L.windowSegments}</label>
         <textarea rows={2} value={p.windowSegments} onChange={e => setP({ windowSegments: e.target.value })}
-          placeholder="第一段画面 || 第二段画面 || 第三段画面" />
-        <p className="muted">{parseWindowSegments(p.windowSegments).length} 段 · 重叠 {p.windowOverlapSec}s</p>
+          placeholder={L.windowSegmentsPlaceholder} />
+        <p className="muted">{parseWindowSegments(p.windowSegments).length} {L.segmentsWord} · {L.overlapWord} {p.windowOverlapSec}s</p>
       </div>}
       {(ws === 'generate' || ws === 'image') && <div className="panel">
-        <h3>{L.refImages}（{p.refImages.length}/9，可拖动排序）</h3>
+        <h3>{L.refImages}（{p.refImages.length}/9，{L.dragSortHint}）</h3>
         {p.refImages.map((img, i) => <div className="filepick" key={i} draggable
           onDragStart={e => e.dataTransfer.setData('text/plain', String(i))}
           onDragOver={e => e.preventDefault()}
@@ -414,15 +414,15 @@ export default function App() {
             setP({ refImages: arr });
           }}>
           <span className="path">⠿ {img}{mediaInfo[img]?.displayWidth ? ` · ${mediaInfo[img].displayWidth}×${mediaInfo[img].displayHeight}` : ''}</span>
-          <button onClick={() => setP({ refImages: p.refImages.filter((_, j) => j !== i) })}>删除</button></div>)}
+          <button onClick={() => setP({ refImages: p.refImages.filter((_, j) => j !== i) })}>{L.delete}</button></div>)}
         <button onClick={() => pick('image', v => addRefImage(v))}>{L.addImage}</button>
         <h3 style={{ marginTop: 14 }}>{L.refModTitle} · {L.refModTotal} {validateRefMod(p.refMod).totalWeight}</h3>
         {p.refMod.map((r, i) => <div className="row" key={r.id}>
           <select value={r.kind} style={{ width: 90, flex: '0 0 auto' }} onChange={e => {
             const arr = [...p.refMod]; arr[i] = { ...r, kind: e.target.value as any }; setP({ refMod: arr });
-          }}><option value="image">图</option><option value="video">视频</option><option value="audio">音频</option></select>
+          }}><option value="image">{L.kindImage}</option><option value="video">{L.kindVideo}</option><option value="audio">{L.kindAudio}</option></select>
           <span className="path">{r.path.split(/[\\/]/).pop() || '—'}</span>
-          <input type="number" step={0.1} min={0} max={2} value={r.weight} title="权重 0–2" onChange={e => {
+          <input type="number" step={0.1} min={0} max={2} value={r.weight} title={L.weightHint} onChange={e => {
             const arr = [...p.refMod]; arr[i] = { ...r, weight: Number(e.target.value) }; setP({ refMod: arr });
           }} />
           <button onClick={() => pick(r.kind === 'image' ? 'image' : r.kind, v => {
@@ -436,25 +436,25 @@ export default function App() {
           <button onClick={() => setP({ refMod: [] })}>{L.refModClear}</button>
         </div>}
         <div className="row">
-          <button onClick={() => pick('image', v => setP({ refMod: [...p.refMod, { id: Date.now().toString(36), kind: 'image', path: v, weight: 1 }] }))}>+ 参考图</button>
-          <button onClick={() => pick('video', v => setP({ refMod: [...p.refMod, { id: Date.now().toString(36), kind: 'video', path: v, weight: 1 }] }))}>+ 参考视频</button>
-          <button onClick={() => pick('audio', v => setP({ refMod: [...p.refMod, { id: Date.now().toString(36), kind: 'audio', path: v, weight: 1 }] }))}>+ 参考音频</button>
+          <button onClick={() => pick('image', v => setP({ refMod: [...p.refMod, { id: Date.now().toString(36), kind: 'image', path: v, weight: 1 }] }))}>{L.addRefImage}</button>
+          <button onClick={() => pick('video', v => setP({ refMod: [...p.refMod, { id: Date.now().toString(36), kind: 'video', path: v, weight: 1 }] }))}>{L.addRefVideo}</button>
+          <button onClick={() => pick('audio', v => setP({ refMod: [...p.refMod, { id: Date.now().toString(36), kind: 'audio', path: v, weight: 1 }] }))}>{L.addRefAudio}</button>
         </div>
       </div>}
       {ws === 'generate' && <div className="panel">
-        <h3>故事板多镜（{p.storyboard.length} 镜 · 共 {storyboardTotalSec(p.storyboard)}s）</h3>
+        <h3>{L.storyboardShots}（{p.storyboard.length} 镜 · 共 {storyboardTotalSec(p.storyboard)}s）</h3>
         {p.storyboard.map((s, i) => <div className="shot" key={s.id}>
-          <strong>镜 {i + 1}</strong>
-          <textarea rows={2} value={s.prompt} placeholder="这一镜的提示词"
+          <strong>{L.shotWord} {i + 1}</strong>
+          <textarea rows={2} value={s.prompt} placeholder={L.shotPromptPlaceholder}
             onChange={e => { const a = [...p.storyboard]; a[i] = { ...s, prompt: e.target.value }; setP({ storyboard: a }); }} />
           <div className="row">
-            <input type="number" step={0.5} value={s.durationSec} title="时长秒"
+            <input type="number" step={0.5} value={s.durationSec} title={L.durationSecTitle}
               onChange={e => { const a = [...p.storyboard]; a[i] = { ...s, durationSec: Number(e.target.value) }; setP({ storyboard: a }); }} />
-            <button onClick={() => pick('image', v => { const a = [...p.storyboard]; a[i] = { ...s, refImage: v }; setP({ storyboard: a }); })}>参考图</button>
-            <button onClick={() => pick('image', v => { const a = [...p.storyboard]; a[i] = { ...s, firstFrame: v }; setP({ storyboard: a }); })}>首帧</button>
-            <button onClick={() => pick('image', v => { const a = [...p.storyboard]; a[i] = { ...s, lastFrame: v }; setP({ storyboard: a }); })}>尾帧</button>
+            <button onClick={() => pick('image', v => { const a = [...p.storyboard]; a[i] = { ...s, refImage: v }; setP({ storyboard: a }); } )}>{L.refImageShort}</button>
+            <button onClick={() => pick('image', v => { const a = [...p.storyboard]; a[i] = { ...s, firstFrame: v }; setP({ storyboard: a }); } )}>{L.firstFrameShort}</button>
+            <button onClick={() => pick('image', v => { const a = [...p.storyboard]; a[i] = { ...s, lastFrame: v }; setP({ storyboard: a }); } )}>{L.lastFrameShort}</button>
             <button onClick={() => setNotice(`单镜重抽：镜 ${i + 1} 已标记，提交时只重跑该镜（引擎联调后生效）`)}>{L.redrawShot}</button>
-            <button onClick={() => setP({ storyboard: p.storyboard.filter((_, j) => j !== i) })}>删除</button>
+            <button onClick={() => setP({ storyboard: p.storyboard.filter((_, j) => j !== i) })}>{L.delete}</button>
           </div>
           <span className="muted">{[s.refImage, s.firstFrame, s.lastFrame].filter(Boolean).map(x => x.split(/[\\/]/).pop()).join(' · ')}</span>
         </div>)}
@@ -466,9 +466,9 @@ export default function App() {
               format: 'h3-storyboard', version: 1, totalSec: storyboardTotalSec(p.storyboard),
               shots: p.storyboard, splitPlan: storyboardSplitPlan(p.storyboard.map(x => x.durationSec)),
             }, null, 2));
-            setNotice(res?.ok ? `故事板已导出 ${res.path}` : res?.error || '导出失败');
-          }}>拆分导出（JSON）</button>
-          <button onClick={() => { setPage('gallery'); setNotice(L.needStoryboard); }}>去作品库拆分/拼接</button>
+            setNotice(res?.ok ? `故事板已导出 ${res.path}` : res?.error || L.exportFailed);
+          }}>{L.exportStoryboard}</button>
+          <button onClick={() => { setPage('gallery'); setNotice(L.needStoryboard); }}>{L.goGallerySplit}</button>
         </div>
       </div>}
       {ws === 'upscale' && <div className="panel">
@@ -483,7 +483,7 @@ export default function App() {
             onChange={e => setP({ upscaleFactor: Number(e.target.value) })}>
             <option value={2}>2×</option><option value={4}>4×</option></select></div>
         </div>
-        <Check label="潜空间二采接力（先二采再像素超分，分段释放显存）" k="selfLift" />
+        <Check label={L.selfLiftLabel} k="selfLift" />
       </div>}
       {ws !== 'upscale' && <div className="panel">
         <h3>{L.prompt}</h3>
@@ -494,7 +494,7 @@ export default function App() {
             const items = part ? filterMentions(mentionSuggestions(p), part.partial) : [];
             setMentionBox(part && items.length ? { start: part.start, caret, items } : null);
           }}
-          placeholder={ws === 'swap' ? '描述新角色的动作、表情、镜头…' : '描述画面主体、动作、镜头、光线…'} />
+          placeholder={ws === 'swap' ? L.promptPlaceholderSwap : L.promptPlaceholderGen} />
         {mentionBox && <div className="row">{mentionBox.items.map(m =>
           <button key={m} className="chip" onClick={() => {
             setP({ prompt: insertMention(p.prompt, mentionBox.start, mentionBox.caret, m) });
@@ -509,9 +509,9 @@ export default function App() {
           <button onClick={() => { if (p.prompt.trim()) { setPromptLib(prev => addPromptEntry(prev, p.prompt, false)); setNotice(L.saveToLib); } }}>{L.saveToLib}</button>
           <button onClick={() => { if (p.prompt.trim()) { setPromptLib(prev => addPromptEntry(prev, p.prompt, true)); setNotice(L.saveToTemp); } }}>{L.saveToTemp}</button>
         </div>
-        {mentionSuggestions(p).length > 0 && <p className="muted">@素材引用：{mentionSuggestions(p).map(m =>
+        {mentionSuggestions(p).length > 0 && <p className="muted">{L.mentionRef}{mentionSuggestions(p).map(m =>
           <button key={m} className="chip" onClick={() => setP({ prompt: (p.prompt + ' ' + m).trim() })}>{m}</button>)}</p>}
-        {promptCheck.hints.map((h, i) => <p key={i} className="issue-warn">提示词建议：{h}</p>)}
+        {promptCheck.hints.map((h, i) => <p key={i} className="issue-warn">{L.promptSuggestion}{h}</p>)}
         {promptLib.length > 0 && <details><summary>{L.promptLibSaved} / {L.promptLibTemp}（{promptLib.length}）</summary>
           <input value={promptSearch} onChange={e => setPromptSearch(e.target.value)} placeholder={L.searchPrompt} />
           {promptLib.filter(x => !promptSearch || x.text.includes(promptSearch)).map(x =>
@@ -544,10 +544,10 @@ export default function App() {
         <div className="row">
           <div className="field"><label>{L.aspectPreset}</label><select defaultValue="" onChange={e => {
             const [w, h] = e.target.value.split('x').map(Number); if (w) setP({ width: w, height: h });
-          }}><option value="">选择…</option><option value="704x1280">9:16 竖屏</option>
-            <option value="1280x720">16:9 横屏</option><option value="1024x1024">1:1 方形</option>
-            <option value="1344x576">21:9 宽银幕</option><option value="2048x2048">生图 4MP</option>
-            <option value="2896x2896">生图 8MP</option><option value="4032x4032">生图 16MP</option></select></div>
+          }}><option value="">{L.choose}</option><option value="704x1280">{L.aspectPortrait}</option>
+            <option value="1280x720">{L.aspectLandscape}</option><option value="1024x1024">{L.aspectSquare}</option>
+            <option value="1344x576">{L.aspectWidescreen}</option><option value="2048x2048">{L.aspectImageGen} 4MP</option>
+            <option value="2896x2896">{L.aspectImageGen} 8MP</option><option value="4032x4032">{L.aspectImageGen} 16MP</option></select></div>
           <div className="field"><label>{L.precision}</label><select value={p.precision} onChange={e => setP({ precision: e.target.value as any })}>
             <option value="int4">INT4（30/40 系）</option><option value="nvfp4">NVFP4（50 系）</option>
             <option value="int8">INT8</option><option value="bf16">BF16</option></select></div>
@@ -558,9 +558,9 @@ export default function App() {
             {gpus.map(g => <option key={g.index} value={g.index}>{g.index}: {g.name}</option>)}</select></div>}
           <div className="field"><label>{L.vramStrategy}</label><select value={p.vramStrategy}
             onChange={e => setP({ vramStrategy: e.target.value as any })}>
-            <option value="conservative">保守（6G 档）</option><option value="recommended">推荐</option>
-            <option value="aggressive">激进</option><option value="custom">自定义预算</option></select></div>
-          {p.vramStrategy === 'custom' && <Num label="显存预算 GB" k="vramBudgetGb" step={0.5} />}
+            <option value="conservative">{L.vramConservative}</option><option value="recommended">{L.recommendedOpt}</option>
+            <option value="aggressive">{L.vramAggressive}</option><option value="custom">{L.customBudget}</option></select></div>
+          {p.vramStrategy === 'custom' && <Num label={L.vramBudgetGb} k="vramBudgetGb" step={0.5} />}
         </div>
         <Check label={L.chainUpscale} k="chainUpscale" />
         {mode === 'pro' && <>
@@ -574,26 +574,26 @@ export default function App() {
               if (v === 'czx15') setP({ steps: 15, lora: 'lora-accel-15step.safetensors' });
               if (v === 'native') setP({ steps: 25, lora: '' });
               if (v === 'quality') setP({ steps: 40, lora: '' });
-            }}><option value="">选择…</option><option value="fast4">极速 4 步</option>
-              <option value="fast6">快速 6 步</option><option value="fast8">快速 8 步</option>
-              <option value="czx15">均衡 15 步</option><option value="native">原生 25 步</option>
-              <option value="quality">高质量 40 步</option></select></div>
+            }}><option value="">{L.choose}</option><option value="fast4">{L.flowFast4}</option>
+              <option value="fast6">{L.flowFast6}</option><option value="fast8">{L.flowFast8}</option>
+              <option value="czx15">{L.flowBalanced15}</option><option value="native">{L.flowNative25}</option>
+              <option value="quality">{L.flowQuality40}</option></select></div>
             <Num label={L.steps} k="steps" /><Num label={L.cfg} k="cfg" step={0.5} /><Num label={L.seed} k="seed" />
           </div>
           <div className="row">
             <div className="field"><label>{L.sampler}</label><select value={p.sampler} onChange={e => setP({ sampler: e.target.value })}>
               <option>euler</option><option>euler_a</option><option>dpmpp_2m</option><option>uni_pc</option></select></div>
             <div className="field"><label>{L.scheduler}</label><select value={p.scheduler} onChange={e => setP({ scheduler: e.target.value })}>
-              <option value="default">默认</option><option value="karras">Karras</option>
+              <option value="default">{L.defaultOpt}</option><option value="karras">Karras</option>
               <option value="exponential">Exponential</option><option value="sgm_uniform">SGM Uniform</option></select></div>
             <Num label="Guidance" k="guidance" step={0.5} /><Num label="SLG" k="slg" step={0.1} />
           </div>
-          <div className="field"><label>Sigma 曲线节点（逗号分隔，留空默认）</label>
+          <div className="field"><label>{L.sigmaLabel}</label>
             <input value={p.sigmaKnots} onChange={e => setP({ sigmaKnots: e.target.value })} placeholder="1.0,0.8,0.6,0.4,0.2,0" /></div>
           {p.sigmaKnots.trim() && <div className="sigma">{p.sigmaKnots.split(',').map((x, i) =>
             <span key={i} style={{ height: `${Math.max(4, Math.min(40, Number(x) * 40 || 4))}px` }} />)}</div>}
-          <h4>LoRA 叠串（{p.loras.length}）</h4>
-          <FilePick label="主 LoRA" value={p.lora} kind="all" onPick={(v: string) => setP({ lora: v })} />
+          <h4>{L.loraStack}（{p.loras.length}）</h4>
+          <FilePick label={L.mainLora} value={p.lora} kind="all" onPick={(v: string) => setP({ lora: v })} />
           <Num label={L.loraStrength} k="loraStrength" step={0.1} />
           {p.loras.map((l, i) => <div className="row" key={i}>
             <span className="path">{l.path.split(/[\\/]/).pop()}</span>
@@ -601,33 +601,33 @@ export default function App() {
               const a = [...p.loras]; a[i] = { ...l, strength: Number(e.target.value) }; setP({ loras: a }); }} />
             <select value={l.mount} onChange={e => {
               const a = [...p.loras]; a[i] = { ...l, mount: e.target.value as any }; setP({ loras: a }); }}>
-              <option value="all">全部</option><option value="dit">DiT</option><option value="text-encoder">文本编码器</option></select>
-            <button onClick={() => setP({ loras: p.loras.filter((_, j) => j !== i) })}>删</button>
+              <option value="all">{L.allOpt}</option><option value="dit">DiT</option><option value="text-encoder">{L.textEncoder}</option></select>
+            <button onClick={() => setP({ loras: p.loras.filter((_, j) => j !== i) })}>{L.delete}</button>
           </div>)}
           <button onClick={() => pick('all', v => setP({ loras: [...p.loras, { path: v, strength: 1, mount: 'all' }] }))}>{L.addLora}</button>
           <h4>{L.expertParams}</h4>
           <FilePick label="ControlNet-Union" value={p.controlNet} kind="all" onPick={(v: string) => setP({ controlNet: v })} />
           <div className="row">
-            <Num label="控制强度" k="controlStrength" step={0.1} />
-            <Num label="Steering 方向" k="steering" step={0.1} />
+            <Num label={L.controlStrength} k="controlStrength" step={0.1} />
+            <Num label={L.steeringLabel} k="steering" step={0.1} />
             <Num label="CRF" k="crf" />
           </div>
           <div className="row">
             <div className="field"><label>{L.attention}</label><select value={p.attention} onChange={e => setP({ attention: e.target.value })}>
               <option value="sdpa">SDPA</option><option value="flash">Flash</option><option value="sage">Sage</option></select></div>
             <div className="field"><label>{L.vaeDecode}</label><select value={p.vaeDecode} onChange={e => setP({ vaeDecode: e.target.value })}>
-              <option value="tiled">分块</option><option value="full">整图</option></select></div>
+              <option value="tiled">{L.tiledOpt}</option><option value="full">{L.fullOpt}</option></select></div>
             <div className="field"><label>{L.pixelFormat}</label><select value={p.pixelFormat} onChange={e => setP({ pixelFormat: e.target.value })}>
               <option>yuv420p</option><option>yuv420p10le</option><option>rgb24</option></select></div>
           </div>
           <div className="row">
-            <Num label="主机内存预算 GB" k="hostRamBudgetGb" step={1} />
-            <Num label="分窗重叠秒" k="windowOverlapSec" step={0.5} />
+            <Num label={L.hostRamBudget} k="hostRamBudgetGb" step={1} />
+            <Num label={L.windowOverlap} k="windowOverlapSec" step={0.5} />
           </div>
-          <FilePick label="溢出目录（可选）" value={p.spillDir} kind="all" onPick={(v: string) => setP({ spillDir: v })} />
-          <Check label="按块流式卸载（小显存）" k="blockStream" />
+          <FilePick label={L.spillDir} value={p.spillDir} kind="all" onPick={(v: string) => setP({ spillDir: v })} />
+          <Check label={L.blockStreamLabel} k="blockStream" />
           <Check label="CUDA Graph" k="cudaGraph" />
-          <Check label="自由实验模式（放宽互斥警告）" k="freeExperiment" />
+          <Check label={L.freeExperimentLabel} k="freeExperiment" />
         </>}
       </div>}
       {drawer === 'check' && <div className="panel flat">
@@ -636,9 +636,9 @@ export default function App() {
         {issues.map((i, idx) => <p key={idx} className={i.severity === 'error' ? 'issue-error' : 'issue-warn'}>
           L{i.level} · {i.message}</p>)}
         {(p.width % 32 !== 0 || p.height % 32 !== 0) &&
-          <button onClick={() => setP({ width: align32(p.width), height: align32(p.height) })}>一键 32 对齐</button>}
+          <button onClick={() => setP({ width: align32(p.width), height: align32(p.height) })}>{L.align32}</button>}
         <h4>{L.promptCheck}</h4>
-        {promptCheck.ok ? <p className="ok">结构完整</p> : promptCheck.hints.map((h, i) => <p key={i} className="issue-warn">{h}</p>)}
+        {promptCheck.ok ? <p className="ok">{L.structureOk}</p> : promptCheck.hints.map((h, i) => <p key={i} className="issue-warn">{h}</p>)}
       </div>}
       {drawer === 'assets' && <div className="panel flat">
         <h3>{L.requiredModels}</h3>
@@ -663,7 +663,7 @@ export default function App() {
     const src = pickSourceUrl(m, dlSource);
     if (!src) { setNotice(`${m.name}：${L.unpinned}。${L.unpinnedNote}`); return false; }
     const r = await api()?.downloadModel(m, modelDir, { url: src.url, kind: src.kind, concurrency: dlConcurrency });
-    setNotice(r?.ok ? `${m.name} 下载完成` : r?.error || '下载失败');
+    setNotice(r?.ok ? `${m.name} 下载完成` : r?.error || L.downloadFailed);
     setDlProgress(prev => { const c = { ...prev }; delete c[m.id]; return c; });
     refreshModels();
     return !!r?.ok;
@@ -699,11 +699,11 @@ export default function App() {
       <div className="row">
         <button onClick={async () => { const d = await api()?.pickDir(); if (d) { setModelDir(d); ls.set('modelDir', d); } }}>{L.pickModelDir}</button>
         <button onClick={async () => { const d = await api()?.pickDir(); if (d) { setComfyDir(d); ls.set('comfyDir', d); } }}>
-          关联 ComfyUI 目录{comfyDir ? ' ✓' : ''}</button>
+          {L.linkComfy}{comfyDir ? ' ✓' : ''}</button>
         <button onClick={async () => { const d = await api()?.pickDir(); if (d) { const a = [...extraDirs, d]; setExtraDirs(a); ls.set('extraDirs', a); } }}>{L.addExtraDir}</button>
         <button onClick={refreshModels}>{L.scanCalibrate}</button>
         <select value={modelFilter} onChange={e => setModelFilter(e.target.value as any)}>
-          <option value="all">全部</option><option value="required">仅必需</option>
+          <option value="all">{L.allOpt}</option><option value="required">{L.requiredOnly}</option>
           {WS_LIST.map(w => <option key={w} value={w}>{L[w]}</option>)}
         </select>
         <button disabled={!checkedModels.length} onClick={async () => {
@@ -711,7 +711,7 @@ export default function App() {
           setCheckedModels([]);
         }}>{L.comboDownload}（{checkedModels.length}）</button>
       </div>
-      {extraDirs.map((d, i) => <p key={i} className="muted">附加目录：{d}
+      {extraDirs.map((d, i) => <p key={i} className="muted">{L.extraDirLabel}{d}
         <button className="chip" onClick={() => { const a = extraDirs.filter((_, j) => j !== i); setExtraDirs(a); ls.set('extraDirs', a); }}>{L.removeBtn}</button></p>)}
       <div className="row">
         <div className="field"><label>{L.downloadSource}</label>
@@ -753,9 +753,9 @@ export default function App() {
               {prog && <button onClick={() => api()?.cancelDownload(m.id)}>{L.pauseDownload}</button>}
               {m.installed && <button className="danger" onClick={async () => {
                 const ok = await api()?.deleteModel(m.localPath, modelDir);
-                setNotice(ok ? '已删除' : '删除被拒绝：只允许删模型目录内文件（ComfyUI 复用文件请在原目录管理）');
+                setNotice(ok ? L.deletedNotice : '删除被拒绝：只允许删模型目录内文件（ComfyUI 复用文件请在原目录管理）');
                 refreshModels();
-              }}>删除</button>}
+              }}>{L.delete}</button>}
             </td></tr>;
         })}</tbody></table>
       <p className="muted">模型权重来自上游官方源，受各自许可证约束；无直链条目请按官方方式下载后放入目录，软件自动扫描。</p>
@@ -818,7 +818,7 @@ export default function App() {
             if (r?.ok) refreshGallery();
           }}>{L.lastFrameExtract}</button>
           <button onClick={() => setNotice(g.meta ? `参数记录：${JSON.stringify(g.meta.args || []).slice(0, 300)}` : '无参数记录（.meta.json）')}>{L.reuseParams}</button>
-          <button className="danger" onClick={async () => { await api()?.galleryDelete(g.path, outputDir); refreshGallery(); }}>删除</button>
+          <button className="danger" onClick={async () => { await api()?.galleryDelete(g.path, outputDir); refreshGallery(); }}>{L.delete}</button>
         </div></div>)}</div>
       <div className="row" style={{ marginTop: 12 }}>
         <button disabled={galleryPageIdx === 0} onClick={() => setGalleryPageIdx(galleryPageIdx - 1)}>{L.prevPage}</button>
@@ -900,23 +900,23 @@ export default function App() {
 
   const enginePage = (
     <div className="panel wide"><h3>{L.navEngine}</h3>
-      <p>{engine.found ? <span className="ok">引擎就绪：{engine.path}（{engine.version}）</span>
-        : <span className="issue-error">未检测到上游 tela 引擎二进制 — 生成功能待接入</span>}</p>
+      <p>{engine.found ? <span className="ok">{L.engineReadyPrefix}{engine.path}（{engine.version}）</span>
+        : <span className="issue-error">{L.engineNotFound}</span>}</p>
       <p className="muted">生成能力来自上游开源引擎 sfumato-ai/tela（C++/CUDA）。一键下载会按驱动自动选包
         （R580+ → cu134，R572+ → cu128，约 500MB）并校验官方哈希后解压到软件 engine 文件夹；
         也可按官方脚本安装（默认 %LOCALAPPDATA%\tela）或指定已有 tela.exe，探测覆盖官方目录/.tela/PATH。
         引擎与模型受各自许可证约束，商用前请核查。</p>
       <div className="row">{engineDlUi}</div>
       {gpuMatchPanel}
-      <div className="filepick"><span className="path">{enginePath || '自动检测（engine 文件夹 / %LOCALAPPDATA%\\tela / .tela / PATH）'}</span>
-        <button onClick={() => pick('engine', v => { setEnginePath(v); ls.set('enginePath', v); })}>指定引擎路径</button>
-        <button onClick={async () => setEngine(await api()?.detectEngine(enginePath))}>重新检测</button>
-        <button onClick={async () => setDoctor(await api()?.doctor(enginePath))}>运行自检 doctor</button>
+      <div className="filepick"><span className="path">{enginePath || L.autoDetectEngine}</span>
+        <button onClick={() => pick('engine', v => { setEnginePath(v); ls.set('enginePath', v); })}>{L.specifyEngine}</button>
+        <button onClick={async () => setEngine(await api()?.detectEngine(enginePath))}>{L.redetect}</button>
+        <button onClick={async () => setDoctor(await api()?.doctor(enginePath))}>{L.runDoctor}</button>
         <label className="checkline"><input type="checkbox" checked={monitor} onChange={e => setMonitor(e.target.checked)} /> {L.hardwareMonitor}</label>
       </div>
       {doctor && <div>{doctor.checks.map((c: any, i: number) =>
         <p key={i} className={c.ok ? 'ok' : 'issue-warn'}>{c.ok ? '✓' : '!'} {c.name}：{c.detail}</p>)}</div>}
-      <h4>显卡</h4>
+      <h4>{L.gpuLabel}</h4>
       {gpus.length === 0 && <p className="issue-warn">未检测到 NVIDIA 显卡。生成需要 RTX 30/40/50 系，显存 6GB 起。</p>}
       {gpus.map(g => <div key={g.index} className="gpurow">
         <span>GPU {g.index} · {g.name} · 驱动 {g.driver} · 推荐 {recommendedPrecision(g).toUpperCase()}</span>
@@ -960,7 +960,7 @@ export default function App() {
             if (!asset) { setNotice('该 Release 没有适合本平台的安装包'); return; }
             const r = await api()?.updateDownload(asset);
             setNotice(r?.ok ? `${L.updateDownloaded} ${r.path}${r.digestVerified ? '（官方 SHA256 校验通过）' : '（Release 未提供官方摘要，已计算本地 SHA256）'}`
-              : r?.error || '下载失败');
+              : r?.error || L.downloadFailed);
             if (r?.ok) api()?.openFolder(r.path);
           }}>{L.updateDownload}</button>
           <button onClick={() => { setSkippedVersion(updateInfo.latest); ls.set('skippedVersion', updateInfo.latest); setNotice(L.updateSkipped); }}>
@@ -987,14 +987,14 @@ export default function App() {
     <div className="panel wide"><h3>{L.settings}</h3>
       <div className="row">
         <div className="field"><label>{L.uiLanguage}</label><select value={lang} onChange={e => setLang(e.target.value as Lang)}>
-          <option value="zh">简体中文</option><option value="zh-tw">繁體中文</option><option value="en">English</option></select></div>
+          <option value="zh">简体中文</option><option value="en">English</option><option value="fil">Filipino</option><option value="zh-tw">繁體中文</option></select></div>
         <div className="field"><label>{L.theme}</label><select value={theme} onChange={e => setTheme(e.target.value as any)}>
-          <option value="dark">深色</option><option value="light">浅色</option></select></div>
+          <option value="dark">{L.dark}</option><option value="light">{L.light}</option></select></div>
         <div className="field"><label>{L.defaultMode}</label><select value={mode} onChange={e => setMode(e.target.value as Mode)}>
           <option value="beginner">{L.beginner}</option><option value="pro">{L.pro}</option></select></div>
         <button onClick={() => {
           setParams({ swap: defaultParams('swap'), generate: defaultParams('generate'), image: defaultParams('image'), upscale: defaultParams('upscale') });
-          setNotice('参数已恢复默认');
+          setNotice(L.paramsRestored);
         }}>{L.restoreDefaults}</button>
       </div>
       <label>{L.modelDirLabel}</label><div className="filepick"><span className="path">{modelDir}</span>
@@ -1006,11 +1006,11 @@ export default function App() {
         onChange={e => { setAiEnabled(e.target.checked); ls.set('aiEnabled', e.target.checked); }} />
         {L.llmEnable}</label>
       {aiEnabled && <div className="row" style={{ marginTop: 10 }}>
-        <div className="field"><label>接口地址（OpenAI 兼容）</label><input value={aiEndpoint}
+        <div className="field"><label>{L.llmEndpoint}</label><input value={aiEndpoint}
           onChange={e => { setAiEndpoint(e.target.value); ls.set('aiEndpoint', e.target.value); }} /></div>
-        <div className="field"><label>模型名</label><input value={aiModel}
+        <div className="field"><label>{L.llmModel}</label><input value={aiModel}
           onChange={e => { setAiModel(e.target.value); ls.set('aiModel', e.target.value); }} /></div>
-        <div className="field"><label>API key（系统加密存储）</label><input type="password" value={aiKey === '__saved__' ? '' : aiKey}
+        <div className="field"><label>{L.llmKey}</label><input type="password" value={aiKey === '__saved__' ? '' : aiKey}
           placeholder={aiKey === '__saved__' ? '已加密保存（输入新 key 可替换）' : '粘贴 API key'}
           onChange={e => setAiKey(e.target.value)}
           onBlur={async e => {
@@ -1055,11 +1055,11 @@ export default function App() {
         <button className="danger" disabled={!history.length} onClick={() => { setHistory([]); setHistoryChecked([]); }}>{L.clear}</button>
       </div>
       {history.length === 0 && <p className="muted">{L.historyEmpty}</p>}
-      <table><thead><tr><th></th><th>任务</th><th>状态</th><th>完成时间</th><th>操作</th></tr></thead>
+      <table><thead><tr><th></th><th>{L.taskCol}</th><th>{L.statusCol}</th><th>{L.finishedAtCol}</th><th>{L.colAction}</th></tr></thead>
         <tbody>{history.map(h => <tr key={h.id}>
           <td><input type="checkbox" checked={historyChecked.includes(h.id)}
             onChange={e => setHistoryChecked(prev => e.target.checked ? [...prev, h.id] : prev.filter(x => x !== h.id))} /></td>
-          <td>{h.title}<div className="muted">{L[h.workspace]}{h.seedUsed !== undefined ? ` · 种子 ${h.seedUsed}` : ''}
+          <td>{h.title}<div className="muted">{L[h.workspace]}{h.seedUsed !== undefined ? ` · ${L.seedWord} ${h.seedUsed}` : ''}
             {h.elapsedSec ? ` · ${h.elapsedSec}s` : ''}{h.error ? ` · ${h.error.slice(0, 80)}` : ''}</div></td>
           <td><span className={`pill ${h.status === 'done' ? 'ok' : 'bad'}`}>{statusLabel(h.status)}</span></td>
           <td>{new Date(h.finishedAt).toLocaleString()}</td>
@@ -1068,7 +1068,7 @@ export default function App() {
             <button onClick={() => {
               setParams(prev => ({ ...prev, [h.workspace]: mergeParams(h.workspace, h.params) }));
               setPage(h.workspace);
-            }}>恢复参数</button>
+            }}>{L.restoreParams}</button>
             {h.output && <button onClick={() => api()?.openFolder(h.output)}>{L.openFolder}</button>}
             <button className="danger" onClick={() => setHistory(prev => deleteHistory(prev, [h.id]))}>{L.delete}</button>
           </td></tr>)}</tbody></table>
@@ -1111,7 +1111,7 @@ export default function App() {
       <div className="row">
         {engineDlUi}
         <button onClick={() => api()?.openEngineDir()}>{L.wizardOpenEngineDir}</button>
-        <button onClick={() => pick('engine', v => { setEnginePath(v); ls.set('enginePath', v); })}>指定引擎路径</button>
+        <button onClick={() => pick('engine', v => { setEnginePath(v); ls.set('enginePath', v); })}>{L.specifyEngine}</button>
         <button onClick={async () => setEngine(await api()?.detectEngine(enginePath))}>{L.wizardRedetect}</button>
       </div>
       <h4>3. {L.wizardModels} {wizardState.modelsOk ? '✓' : ''}</h4>
@@ -1139,7 +1139,7 @@ export default function App() {
       <h4>4. {L.wizardComfy} {wizardState.comfyLinked ? '✓' : ''}</h4>
       <div className="row">
         <span className="path">{comfyDir || '未关联（已有 ComfyUI 模型可直接复用，免重复下载）'}</span>
-        <button onClick={async () => { const d = await api()?.pickDir(); if (d) { setComfyDir(d); ls.set('comfyDir', d); } }}>关联 ComfyUI 目录</button>
+        <button onClick={async () => { const d = await api()?.pickDir(); if (d) { setComfyDir(d); ls.set('comfyDir', d); } }}>{L.linkComfy}</button>
       </div>
       <h4>5. {L.wizardChecklist} {wizardState.doctorOk ? '✓' : ''}</h4>
       <button onClick={async () => setDoctor(await api()?.doctor(enginePath))}>{L.wizardRunDoctor}</button>
@@ -1160,7 +1160,7 @@ export default function App() {
     const path = await api().pickFile('json');
     if (!path) return;
     const r = await api().readTextFile(path);
-    if (!r?.ok) { setNotice(r?.error || '读取失败'); return; }
+    if (!r?.ok) { setNotice(r?.error || L.readFailed); return; }
     const recipe = comfy ? recipeFromComfyWorkflow(r.text) : parseRecipeImport(r.text);
     if (!recipe) { setNotice('导入失败：文件格式不正确或参数校验未通过'); return; }
     setRecipes(prev => [recipe, ...prev]);
@@ -1168,21 +1168,21 @@ export default function App() {
   };
   const leftRail = (
     <aside className="rail">
-      <div className="rail-head"><strong>{L.myProjects}</strong><button className="chip" onClick={saveProject}>+ 保存当前</button></div>
-      {projects.length === 0 && <p className="muted">暂无项目，调好参数点保存</p>}
+      <div className="rail-head"><strong>{L.myProjects}</strong><button className="chip" onClick={saveProject}>{L.saveCurrentPlus}</button></div>
+      {projects.length === 0 && <p className="muted">{L.noProjects}</p>}
       {projects.map(pr => <div key={pr.id} className="rail-item">
         <button className="rail-name" onClick={() => {
           setParams({ swap: mergeParams('swap', pr.params.swap), generate: mergeParams('generate', pr.params.generate),
             image: mergeParams('image', pr.params.image), upscale: mergeParams('upscale', pr.params.upscale) });
           setNotice(`已打开${pr.name}`);
         }}>{pr.name}</button>
-        <button className="chip" onClick={() => setProjects(prev => prev.filter(x => x.id !== pr.id))}>删</button>
+        <button className="chip" onClick={() => setProjects(prev => prev.filter(x => x.id !== pr.id))}>{L.delete}</button>
       </div>)}
       <div className="rail-head" style={{ marginTop: 16 }}><strong>{L.recipes}</strong>
         <button className="chip" onClick={() => {
           const r = makeRecipe(`${L[ws]}配方 ${recipes.length + 1}`, p);
           setRecipes(prev => [r, ...prev]); setNotice(`已保存配方「${r.name}」`);
-        }}>+ 保存当前</button></div>
+        }}>{L.saveCurrentPlus}</button></div>
       {[...BUILTIN_RECIPES, ...recipes].map(r => <div key={r.id} className="rail-item">
         <button className="rail-name" title={r.source} onClick={() => {
           setParams(prev => ({ ...prev, [r.workspace]: mergeParams(r.workspace, r.params) }));
@@ -1191,9 +1191,9 @@ export default function App() {
         {r.source !== 'builtin' && <>
           <button className="chip" onClick={async () => {
             const res = await api()?.saveTextFile(`${r.name}.json`, serializeRecipe(r));
-            setNotice(res?.ok ? `已导出 ${res.path}` : res?.error || '导出失败');
+            setNotice(res?.ok ? `已导出 ${res.path}` : res?.error || L.exportFailed);
           }}>{L.exportBtn}</button>
-          <button className="chip" onClick={() => setRecipes(prev => prev.filter(x => x.id !== r.id))}>删</button>
+          <button className="chip" onClick={() => setRecipes(prev => prev.filter(x => x.id !== r.id))}>{L.delete}</button>
         </>}
       </div>)}
       <div className="row" style={{ marginTop: 10 }}>
@@ -1208,7 +1208,7 @@ export default function App() {
     <footer className="taskstrip">
       <div className="strip-head">
         <strong>{L.taskStrip}</strong>
-        <span className="muted">{tasks.filter(x => x.status === 'running').length} 运行 · {tasks.filter(x => x.status === 'queued').length} 排队</span>
+        <span className="muted">{tasks.filter(x => x.status === 'running').length} {L.runningWord} · {tasks.filter(x => x.status === 'queued').length} {L.queuedWord}</span>
         <button className="chip" onClick={() => setQueuePaused(!queuePaused)}>{queuePaused ? L.resumeQueue : L.pauseQueue}</button>
         <button className="chip" onClick={() => setTasks(prev => prev.filter(x => x.status === 'running' || x.status === 'queued'))}>{L.clearFinished}</button>
       </div>
@@ -1217,7 +1217,7 @@ export default function App() {
         {tasks.slice(0, 12).map(task => <div key={task.id} className={`taskcard st-${task.status}`}>
           <div className="task-title">{task.title}</div>
           <div className="muted">{statusLabel(task.status)}
-            {task.elapsedSec ? ` · ${task.elapsedSec}s` : ''}{task.seedUsed !== undefined ? ` · 种子 ${task.seedUsed}` : ''}</div>
+            {task.elapsedSec ? ` · ${task.elapsedSec}s` : ''}{task.seedUsed !== undefined ? ` · ${L.seedWord} ${task.seedUsed}` : ''}</div>
           <div className="progress"><div style={{ width: `${task.progress}%` }} /></div>
           {task.error && <div className="issue-error">{task.error.slice(0, 120)}</div>}
           {task.log.length > 0 && <details><summary>{L.taskLog}</summary><div className="log">{task.log.slice(-30).join('\n')}</div></details>}
@@ -1267,7 +1267,7 @@ export default function App() {
           <button className={mode === 'pro' ? 'active' : ''} onClick={() => setMode('pro')}>{L.pro}</button>
         </div>
         <select className="langsel" value={lang} onChange={e => setLang(e.target.value as Lang)}>
-          <option value="zh">简体</option><option value="zh-tw">繁體</option><option value="en">EN</option>
+          <option value="zh">简体</option><option value="en">EN</option><option value="fil">FIL</option><option value="zh-tw">繁體</option>
         </select>
         <button className="chip" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? L.light : L.dark}</button>
         <span className="muted gpu-tag">{gpu ? `${gpu.name} · ${(gpu.vramTotalMb / 1024).toFixed(0)}GB` : L.noGpu}</span>
@@ -1300,8 +1300,8 @@ export default function App() {
         <div className="modal wide-modal" onClick={e => e.stopPropagation()}>
           <h3>{L.prompt} · {L.promptExpand}</h3>
           <textarea rows={16} autoFocus value={p.prompt} onChange={e => setP({ prompt: e.target.value })} />
-          <p className="muted">{p.prompt.length} 字 · {validatePromptStructure(p.prompt).ok
-            ? '结构完整' : '结构建议：' + validatePromptStructure(p.prompt).missing.join('、')}</p>
+          <p className="muted">{p.prompt.length} {L.charsWord} · {validatePromptStructure(p.prompt).ok
+            ? L.structureOk : L.structureSuggestion + validatePromptStructure(p.prompt).missing.join('、')}</p>
           <div className="row">
             <button onClick={() => aiWrite('polish')}>{L.aiPolish}</button>
             <button className="primary" onClick={() => setPromptExpand(false)}>{L.close} (Esc)</button>
